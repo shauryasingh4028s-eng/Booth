@@ -1,0 +1,494 @@
+import { useRef, useState } from 'react';
+import { Upload, Eye, Timer, Camera, RefreshCw, SwitchCamera } from 'lucide-react';
+import type { BoothFrameId, StoryFitMode } from '../frames/types';
+import type { SourceMode } from './TopBar';
+
+interface ViewfinderProps {
+  sourceMode: SourceMode;
+  onSwitchToUpload: () => void;
+  hasPhoto: boolean;
+  frameId: BoothFrameId;
+  storyFit: StoryFitMode;
+  showStoryGuide: boolean;
+  storyPanX: number;
+  storyPanY: number;
+  onStoryPanChange: (panX: number, panY: number) => void;
+  filterCode: string;
+  filterName: string;
+  previewCanvasRef: React.RefObject<HTMLCanvasElement | null>;
+  isDragging: boolean;
+  onDragStateChange: (dragging: boolean) => void;
+  onFileSelected: (files: FileList, replaceSlotIndex?: number) => void;
+  onLoadSample: () => void;
+  isComparing: boolean;
+  onCompareChange: (comparing: boolean) => void;
+  isPrinting: boolean;
+  // Camera state
+  cameraReady: boolean;
+  cameraError: string | null;
+  onRetryCamera: () => void;
+  onFlipCamera: () => void;
+  facingMode: 'user' | 'environment';
+  useTimer: boolean;
+  onToggleTimer: () => void;
+  countdown: number | null;
+  burstIndex: number | null;
+  showFlash: boolean;
+  onShutter: () => void;
+  // 4-Cut slots
+  slotCount: number;
+  activeSlotIndex: number | null;
+  onRequestSlotReplace: (slotIdx: number) => void;
+}
+
+export function Viewfinder({
+  sourceMode,
+  onSwitchToUpload,
+  hasPhoto,
+  frameId,
+  storyFit,
+  showStoryGuide,
+  storyPanX,
+  storyPanY,
+  onStoryPanChange,
+  filterCode,
+  filterName,
+  previewCanvasRef,
+  isDragging,
+  onDragStateChange,
+  onFileSelected,
+  onLoadSample,
+  isComparing,
+  onCompareChange,
+  isPrinting,
+  cameraReady,
+  cameraError,
+  onRetryCamera,
+  onFlipCamera,
+  facingMode,
+  useTimer,
+  onToggleTimer,
+  countdown,
+  burstIndex,
+  showFlash,
+  onShutter,
+  slotCount,
+  activeSlotIndex,
+  onRequestSlotReplace,
+}: ViewfinderProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const slotInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingSlotRef = useRef<number | undefined>(undefined);
+  const panStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    basePanX: number;
+    basePanY: number;
+    rectW: number;
+    rectH: number;
+  } | null>(null);
+
+  const [sampleLoading, setSampleLoading] = useState(false);
+
+  const canPanStory =
+    sourceMode === 'upload' && hasPhoto && frameId === 'story' && storyFit === 'fill';
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    onDragStateChange(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      onFileSelected(e.dataTransfer.files);
+    }
+  };
+
+  const handleSampleClick = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setSampleLoading(true);
+    try {
+      await onLoadSample();
+    } finally {
+      setSampleLoading(false);
+    }
+  };
+
+  const triggerSlotUpload = (idx: number) => {
+    pendingSlotRef.current = idx;
+    onRequestSlotReplace(idx);
+    slotInputRef.current?.click();
+  };
+
+  const handlePanPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!canPanStory) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    panStateRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      basePanX: storyPanX,
+      basePanY: storyPanY,
+      rectW: Math.max(1, rect.width),
+      rectH: Math.max(1, rect.height),
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePanPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const s = panStateRef.current;
+    if (!s || !s.active) return;
+    const dx = (e.clientX - s.startX) / (s.rectW * 0.45);
+    const dy = (e.clientY - s.startY) / (s.rectH * 0.45);
+    const nextX = Math.max(-1, Math.min(1, s.basePanX + dx));
+    const nextY = Math.max(-1, Math.min(1, s.basePanY + dy));
+    onStoryPanChange(nextX, nextY);
+  };
+
+  const handlePanPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (panStateRef.current) {
+      panStateRef.current.active = false;
+      panStateRef.current = null;
+    }
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if capture was already released
+    }
+  };
+
+  const showActiveCanvas = sourceMode === 'camera' ? cameraReady : hasPhoto;
+
+  return (
+    <main
+      className="relative flex-1 min-h-0 w-full bg-[#0B0B0C] flex items-center justify-center p-2.5 sm:p-5 overflow-hidden touch-callout-none"
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (sourceMode === 'upload') onDragStateChange(true);
+      }}
+      onDragLeave={() => onDragStateChange(false)}
+      onDrop={sourceMode === 'upload' ? handleDrop : undefined}
+    >
+      {/* Hidden file inputs */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        multiple={frameId === '4-cut'}
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            onFileSelected(e.target.files);
+          }
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={slotInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            onFileSelected(e.target.files, pendingSlotRef.current);
+          }
+          pendingSlotRef.current = undefined;
+          e.target.value = '';
+        }}
+      />
+
+      {/* Viewfinder Housing with 1px Corner Reticles */}
+      <div
+        className={`relative w-full h-full max-w-[1160px] flex items-center justify-center transition-colors ${
+          isDragging ? 'bg-[#FF4D00]/[0.05]' : ''
+        }`}
+      >
+        {/* Corner reticle marks */}
+        <span className="pointer-events-none absolute top-0 left-0 w-4 h-4 border-t border-l border-white/20" />
+        <span className="pointer-events-none absolute top-0 right-0 w-4 h-4 border-t border-r border-white/20" />
+        <span className="pointer-events-none absolute bottom-0 left-0 w-4 h-4 border-b border-l border-white/20" />
+        <span className="pointer-events-none absolute bottom-0 right-0 w-4 h-4 border-b border-r border-white/20" />
+
+        {/* Subtle telemetry readouts inside viewfinder corners */}
+        {showActiveCanvas && (
+          <>
+            <div className="pointer-events-none absolute top-2 left-3 flex items-center gap-2 text-[10px] font-mono tracking-[0.12em] uppercase text-[#7A7A82] z-10">
+              <span className={sourceMode === 'camera' ? 'text-[#FF4D00]' : 'text-[#F2F1ED]/70'}>
+                {sourceMode === 'camera' ? (facingMode === 'user' ? 'FRONT' : 'REAR') : 'RAW'}
+              </span>
+              <span className="opacity-30">//</span>
+              <span className="text-[#F2F1ED]/85">
+                {filterCode} {filterName}
+              </span>
+              {isComparing && (
+                <span className="ml-1 px-1.5 py-0.5 bg-[#FF4D00] text-[#0B0B0C] text-[9px] font-semibold rounded-[2px]">
+                  ORIGINAL
+                </span>
+              )}
+            </div>
+
+            {canPanStory && (
+              <div className="pointer-events-none hidden sm:flex absolute top-2 right-3 text-[9px] font-mono tracking-[0.12em] uppercase text-[#7A7A82] z-10">
+                DRAG TO PAN
+              </div>
+            )}
+
+            {sourceMode === 'camera' && burstIndex !== null && (
+              <div className="pointer-events-none absolute top-2 right-3 px-2 py-0.5 rounded-[3px] bg-[#FF4D00] text-[#0B0B0C] text-[10px] font-mono font-semibold tracking-[0.12em] z-10">
+                SHOT {burstIndex + 1} / 4
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Active WebGL/Canvas Output */}
+        <div
+          className={`relative w-full h-full flex items-center justify-center p-2 sm:p-5 ${
+            isPrinting ? 'animate-print' : ''
+          } ${showActiveCanvas ? 'opacity-100' : 'opacity-0 pointer-events-none absolute'}`}
+        >
+          <div className="relative inline-flex items-center justify-center max-w-full max-h-full">
+            <canvas
+              ref={previewCanvasRef}
+              onPointerDown={handlePanPointerDown}
+              onPointerMove={handlePanPointerMove}
+              onPointerUp={handlePanPointerUp}
+              onPointerCancel={handlePanPointerUp}
+              className={`max-w-full max-h-full w-auto h-auto object-contain rounded-[2px] shadow-[0_24px_60px_rgba(0,0,0,0.65)] touch-callout-none ${
+                canPanStory ? 'cursor-grab active:cursor-grabbing touch-none' : ''
+              }`}
+              style={{
+                maxHeight: 'calc(100%)',
+                maxWidth: 'calc(100%)',
+              }}
+            />
+
+            {/* Preview-only Instagram Story 9:16 Safe-Zone Guide (NEVER exported) */}
+            {frameId === 'story' && showStoryGuide && showActiveCanvas && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 overflow-hidden rounded-[2px]"
+              >
+                {/* Top 14% danger zone */}
+                <div
+                  className="absolute inset-x-0 top-0 bg-black/25"
+                  style={{
+                    height: '14%',
+                    borderBottom: '1px dashed rgba(255,255,255,0.22)',
+                  }}
+                >
+                  <span className="absolute bottom-1 right-1.5 text-[8px] font-mono tracking-[0.1em] uppercase text-white/45">
+                    UI 14%
+                  </span>
+                </div>
+                {/* Bottom 20% danger zone */}
+                <div
+                  className="absolute inset-x-0 bottom-0 bg-black/25"
+                  style={{
+                    height: '20%',
+                    borderTop: '1px dashed rgba(255,255,255,0.22)',
+                  }}
+                >
+                  <span className="absolute top-1 right-1.5 text-[8px] font-mono tracking-[0.1em] uppercase text-white/45">
+                    UI 20%
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Upload Empty State */}
+        {sourceMode === 'upload' && !hasPhoto && (
+          <div
+            onClick={() => fileInputRef.current?.click()}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click();
+            }}
+            className={`w-full max-w-[440px] px-6 sm:px-8 py-10 sm:py-12 flex flex-col items-center justify-center gap-4 border border-dashed rounded-[4px] transition-colors cursor-pointer ${
+              isDragging
+                ? 'border-[#FF4D00] bg-[#FF4D00]/[0.06]'
+                : 'border-white/[0.14] hover:border-white/[0.28] bg-[#141416]/50'
+            }`}
+          >
+            <div className="w-10 h-10 rounded-full border border-white/[0.12] flex items-center justify-center text-[#7A7A82]">
+              <Upload size={18} strokeWidth={1.5} />
+            </div>
+            <div className="text-center space-y-1">
+              <p className="text-[13px] font-medium text-[#F2F1ED]">
+                Drop photo here or click to browse
+              </p>
+              <p className="text-[11px] font-mono text-[#7A7A82]">
+                {frameId === '4-cut' ? 'Select 1 to 4 images for strip' : 'PNG, JPG, WEBP'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleSampleClick}
+              disabled={sampleLoading}
+              className="mt-1 text-[11px] font-mono tracking-[0.08em] uppercase text-[#FF4D00] hover:text-[#F2F1ED] underline underline-offset-4 transition-colors cursor-pointer"
+            >
+              {sampleLoading ? 'Loading sample...' : 'Load sample photo'}
+            </button>
+          </div>
+        )}
+
+        {/* Camera Error / Loading State */}
+        {sourceMode === 'camera' && !cameraReady && (
+          <div className="w-full max-w-[420px] px-6 sm:px-8 py-9 flex flex-col items-center justify-center gap-3 border border-white/[0.1] bg-[#141416]/80 rounded-[4px] text-center">
+            <Camera size={22} strokeWidth={1.5} className="text-[#7A7A82]" />
+            <p className="text-[13px] text-[#F2F1ED]">
+              {cameraError ? 'Camera access unavailable' : 'Initializing viewfinder...'}
+            </p>
+            {cameraError && (
+              <>
+                <p className="text-[11px] font-mono text-[#7A7A82] max-w-[300px]">
+                  {cameraError}
+                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onRetryCamera}
+                    className="h-10 md:h-8 px-3.5 flex items-center gap-1.5 rounded-[4px] border border-white/[0.14] text-[10px] font-mono tracking-[0.12em] uppercase text-[#F2F1ED] hover:border-[#FF4D00] hover:text-[#FF4D00] transition-colors cursor-pointer"
+                  >
+                    <RefreshCw size={12} strokeWidth={1.5} />
+                    <span>Retry</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onSwitchToUpload}
+                    className="h-10 md:h-8 px-3.5 flex items-center gap-1.5 rounded-[4px] bg-[#F2F1ED] text-[#0B0B0C] text-[10px] font-mono font-semibold tracking-[0.12em] uppercase hover:bg-[#FF4D00] transition-colors cursor-pointer"
+                  >
+                    <Upload size={12} strokeWidth={1.5} />
+                    <span>Switch to Upload</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Bottom-Left: 4-Cut Slot Replace Pills (Upload mode) */}
+        {sourceMode === 'upload' && hasPhoto && frameId === '4-cut' && (
+          <div className="absolute bottom-2.5 left-3 flex items-center gap-1.5 z-10">
+            {[0, 1, 2, 3].map((idx) => {
+              const filled = idx < slotCount;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => triggerSlotUpload(idx)}
+                  className={`h-7 md:h-6 px-2.5 md:px-2 rounded-[3px] border text-[9px] font-mono tracking-[0.1em] uppercase transition-colors cursor-pointer ${
+                    activeSlotIndex === idx
+                      ? 'border-[#FF4D00] bg-[#FF4D00]/20 text-[#F2F1ED]'
+                      : filled
+                        ? 'border-white/[0.18] bg-[#141416]/85 text-[#F2F1ED] hover:border-[#FF4D00]'
+                        : 'border-white/[0.1] bg-[#141416]/60 text-[#7A7A82] hover:border-white/[0.25]'
+                  }`}
+                  title={`Replace slot ${idx + 1}`}
+                >
+                  S{idx + 1}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Upload mode replace photo shortcut */}
+        {sourceMode === 'upload' && hasPhoto && frameId !== '4-cut' && (
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="absolute bottom-2.5 left-3 h-9 md:h-7 px-2.5 flex items-center gap-1.5 rounded-[4px] border border-white/[0.12] bg-[#141416]/85 text-[10px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#F2F1ED] hover:border-white/[0.25] transition-colors cursor-pointer z-10"
+          >
+            <Upload size={11} strokeWidth={1.5} />
+            <span>REPLACE</span>
+          </button>
+        )}
+
+        {/* Bottom-Center: Camera Shutter Bar (44px+ mobile tap targets) */}
+        {sourceMode === 'camera' && cameraReady && (
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-3 z-20">
+            <button
+              type="button"
+              onClick={onToggleTimer}
+              title="Toggle 3s countdown"
+              aria-label="Toggle 3 second timer"
+              className={`min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-[4px] border text-[10px] font-mono tracking-[0.1em] uppercase backdrop-blur-sm transition-colors cursor-pointer ${
+                useTimer
+                  ? 'border-[#FF4D00] bg-[#FF4D00]/20 text-[#FF4D00]'
+                  : 'border-white/[0.16] bg-[#141416]/85 text-[#7A7A82] hover:text-[#F2F1ED]'
+              }`}
+            >
+              <Timer size={13} strokeWidth={1.5} />
+              <span>3S</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onShutter}
+              disabled={countdown !== null || burstIndex !== null}
+              aria-label={frameId === '4-cut' ? 'Capture 4-shot burst' : 'Capture photo'}
+              className={`w-16 h-16 md:w-14 md:h-14 rounded-full border-2 border-[#F2F1ED] bg-[#141416]/60 p-1 flex items-center justify-center transition-transform cursor-pointer ${
+                countdown !== null || burstIndex !== null
+                  ? 'opacity-50 cursor-not-allowed'
+                  : 'hover:scale-105 active:scale-95'
+              }`}
+            >
+              <span className="w-full h-full rounded-full bg-[#FF4D00]" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onFlipCamera}
+              disabled={countdown !== null || burstIndex !== null}
+              title="Flip camera"
+              aria-label="Switch front and rear camera"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-9 md:h-9 flex items-center justify-center rounded-[4px] border border-white/[0.16] bg-[#141416]/85 text-[#F2F1ED] hover:border-[#FF4D00] hover:text-[#FF4D00] backdrop-blur-sm transition-colors cursor-pointer"
+            >
+              <SwitchCamera size={16} strokeWidth={1.5} />
+            </button>
+          </div>
+        )}
+
+        {/* Bottom-Right: Hold to Compare Pill */}
+        {showActiveCanvas && (
+          <button
+            type="button"
+            onPointerDown={() => onCompareChange(true)}
+            onPointerUp={() => onCompareChange(false)}
+            onPointerLeave={() => onCompareChange(false)}
+            onPointerCancel={() => onCompareChange(false)}
+            onContextMenu={(e) => e.preventDefault()}
+            className={`absolute bottom-2.5 right-3 h-9 md:h-7 px-2.5 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.1em] uppercase transition-colors cursor-pointer touch-callout-none z-10 ${
+              isComparing
+                ? 'border-[#FF4D00] bg-[#FF4D00] text-[#0B0B0C]'
+                : 'border-white/[0.14] bg-[#141416]/85 text-[#F2F1ED] hover:border-white/[0.3]'
+            }`}
+          >
+            <Eye size={12} strokeWidth={1.5} />
+            <span className="hidden sm:inline">Hold to Compare</span>
+            <span className="sm:hidden">Compare</span>
+          </button>
+        )}
+
+        {/* Countdown Overlay */}
+        {countdown !== null && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-30">
+            <span
+              key={countdown}
+              className="animate-countdown text-[112px] sm:text-[148px] font-mono font-semibold text-[#F2F1ED] drop-shadow-[0_4px_24px_rgba(0,0,0,0.85)]"
+            >
+              {countdown}
+            </span>
+          </div>
+        )}
+
+        {/* Camera Flash Overlay */}
+        {showFlash && (
+          <div className="pointer-events-none absolute inset-0 bg-white animate-flash z-40" />
+        )}
+      </div>
+    </main>
+  );
+}

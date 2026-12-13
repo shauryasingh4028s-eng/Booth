@@ -1,0 +1,217 @@
+@import "tailwindcss";
+
+@theme {
+  --color-booth-bg: #0b0b0c;
+  --color-booth-surface: #141416;
+  --color-booth-elevated: #1c1c1f;
+  --color-booth-border: rgba(255, 255, 255, 0.08);
+  --color-booth-border-strong: rgba(255, 255, 255, 0.16);
+  --color-booth-text: #f2f1ed;
+  --color-booth-muted: #7a7a82;
+  --color-booth-accent: #ff4d00;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-hand: "Caveat", cursive;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #0b0b0c;
+    color: #f2f1ed;
+    font-family: var(--font-sans);
+    overflow: hidden;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+}
+
+/* Custom hairline horizontal scrollbar for filter rail */
+.booth-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+.booth-scroll::-webkit-scrollbar {
+  height: 4px;
+}
+.booth-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.booth-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+.booth-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+/* Tactile hardware fader slider */
+input[type="range"].booth-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 20px;
+  background: transparent;
+  cursor: pointer;
+  margin: 0;
+}
+input[type="range"].booth-slider:focus {
+  outline: none;
+}
+input[type="range"].booth-slider::-webkit-slider-runnable-track {
+  height: 2px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 1px;
+}
+input[type="range"].booth-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 14px;
+  margin-top: -6px;
+  background: #f2f1ed;
+  border: 1px solid #0b0b0c;
+  border-radius: 2px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+input[type="range"].booth-slider:hover::-webkit-slider-thumb,
+input[type="range"].booth-slider:active::-webkit-slider-thumb {
+  background: #ff4d00;
+  transform: scaleY(1.08);
+}
+input[type="range"].booth-slider::-moz-range-track {
+  height: 2px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 1px;
+}
+input[type="range"].booth-slider::-moz-range-thumb {
+  width: 10px;
+  height: 14px;
+  background: #f2f1ed;
+  border: 1px solid #0b0b0c;
+  border-radius: 2px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+input[type="range"].booth-slider:hover::-moz-range-thumb,
+input[type="range"].booth-slider:active::-moz-range-thumb {
+  background: #ff4d00;
+}
+
+@keyframes ledPulse {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 8px rgba(255, 77, 0, 0.75);
+  }
+  50% {
+    opacity: 0.45;
+    box-shadow: 0 0 2px rgba(255, 77, 0, 0.25);
+  }
+}
+
+.led-pulse {
+  animation: ledPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes printSlide {
+  0% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+  35% {
+    transform: translateY(-6px) scale(0.985);
+    opacity: 0.92;
+  }
+  70% {
+    transform: translateY(3px) scale(1.005);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-print {
+  animation: printSlide 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes flashFade {
+  0% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-flash {
+  animation: flashFade 380ms ease-out forwards;
+}
+
+@keyframes countdownPop {
+  0% {
+    transform: scale(0.75);
+    opacity: 0;
+  }
+  20% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
+  80% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.92);
+    opacity: 0;
+  }
+}
+
+.animate-countdown {
+  animation: countdownPop 950ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Keep unfavorited heart toggles subtly legible on touch devices */
+.fav-heart-btn {
+  opacity: 0;
+}
+.group:hover .fav-heart-btn,
+.fav-heart-btn:focus-visible {
+  opacity: 1;
+}
+.fav-heart-btn[data-favorited="true"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .fav-heart-btn {
+    opacity: 0.6;
+  }
+  .fav-heart-btn[data-favorited="true"] {
+    opacity: 1;
+  }
+}
+
+/* Prevent iOS Safari long-press Save Image / Copy callout on Viewfinder */
+.touch-callout-none {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Hide scrollbars cleanly on compact mobile strips */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

@@ -1,0 +1,730 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Analytics } from '@vercel/analytics/react';
+import { TopBar, type SourceMode } from './components/TopBar';
+import { Viewfinder } from './components/Viewfinder';
+import { ControlDeck, type ControlTabId } from './components/ControlDeck';
+import { FILTERS, FILTERS_BY_ID, getFiltersByCategory } from './filters/registry';
+import type { FilterDefinition, UserControls } from './filters/types';
+import { FRAMES_BY_ID } from './frames/registry';
+import type { BoothFrameId, FrameOptions } from './frames/types';
+import { BoothWebGLRenderer } from './engine/webglRenderer';
+import { exportBoothImage, renderFilteredFrame } from './engine/exportPipeline';
+import { loadImageFromFile, loadSamplePhoto, type LoadedSource } from './utils/samplePhoto';
+import { soundEngine } from './audio/soundEngine';
+import { useFilterCollections } from './hooks/useFilterCollections';
+
+const PREVIEW_MAX_DIM = 1200;
+const THUMB_MAX_DIM = 180;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function App() {
+  const [sourceMode, setSourceMode] = useState<SourceMode>('upload');
+  const [frameId, setFrameId] = useState<BoothFrameId>('full');
+  const [activeTab, setActiveTab] = useState<ControlTabId>('night');
+  const [activeFilterId, setActiveFilterId] = useState<string>(FILTERS[0].id);
+  const [controls, setControls] = useState<UserControls>({ ...FILTERS[0].defaults });
+  const [soundEnabled, setSoundEnabled] = useState(true);
+
+  const {
+    favoriteIds,
+    recentIds,
+    isFavorite,
+    toggleFavorite,
+    recordRecent,
+    clearRecent,
+  } = useFilterCollections();
+
+  // Frozen snapshot of recent IDs while actively browsing the RECENT tab
+  // so cards do not jump around underneath the user's cursor mid-click.
+  const [recentSnapshotIds, setRecentSnapshotIds] = useState<string[]>(recentIds);
+
+  const [frameOptions, setFrameOptions] = useState<FrameOptions>({
+    fourCutColor: 'white',
+    polaroidCaption: '',
+    showDateStamp: true,
+    storyFit: 'fill',
+    storyMatteColor: 'obsidian',
+    storyPanX: 0,
+    storyPanY: 0,
+    showStoryGuide: false,
+  });
+
+  // Upload sources (array of 1..4 photos; slot 0 is primary)
+  const [sources, setSources] = useState<LoadedSource[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
+  const [isComparing, setIsComparing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isPrinting, setIsPrinting] = useState(false);
+  const [activeSlotIndex, setActiveSlotIndex] = useState<number | null>(null);
+
+  // Camera states
+  const [cameraReady, setCameraReady] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraRetryKey, setCameraRetryKey] = useState(0);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [useTimer, setUseTimer] = useState(false);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [burstIndex, setBurstIndex] = useState<number | null>(null);
+  const [showFlash, setShowFlash] = useState(false);
+
+  // Live thumbnail data URLs keyed by filter id
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+
+  // DOM & Engine refs
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rendererRef = useRef<BoothWebGLRenderer | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const timeRef = useRef(0);
+
+  const activeFilter = useMemo(
+    () => FILTERS.find((f) => f.id === activeFilterId) ?? FILTERS[0],
+    [activeFilterId]
+  );
+
+  const visibleFilters = useMemo<FilterDefinition[]>(() => {
+    if (activeTab === 'fav') {
+      return favoriteIds.map((id) => FILTERS_BY_ID[id]).filter(Boolean);
+    }
+    if (activeTab === 'recent') {
+      return recentSnapshotIds.map((id) => FILTERS_BY_ID[id]).filter(Boolean);
+    }
+    return getFiltersByCategory(activeTab);
+  }, [activeTab, favoriteIds, recentSnapshotIds]);
+
+  // Keep latest values in refs for the camera RAF loop
+  const liveStateRef = useRef({
+    activeFilter,
+    controls,
+    frameOptions,
+    isComparing,
+    facingMode,
+  });
+  liveStateRef.current = { activeFilter, controls, frameOptions, isComparing, facingMode };
+
+  // Initialize shared WebGL2 renderer once
+  useEffect(() => {
+    try {
+      rendererRef.current = new BoothWebGLRenderer();
+    } catch (err) {
+      console.error('WebGL2 init failed:', err);
+    }
+    return () => {
+      rendererRef.current?.dispose();
+      rendererRef.current = null;
+    };
+  }, []);
+
+  // Sync audio mute state
+  useEffect(() => {
+    soundEngine.setEnabled(soundEnabled);
+  }, [soundEnabled]);
+
+  // Select a filter, apply its calibrated defaults, and record in RECENT
+  const handleSelectFilter = useCallback(
+    (filter: FilterDefinition, playSfx = true, keepCurrentTab = false) => {
+      if (playSfx) soundEngine.playTick();
+      setActiveFilterId(filter.id);
+      if (!keepCurrentTab) {
+        setActiveTab(filter.category);
+      }
+      setControls({ ...filter.defaults });
+      recordRecent(filter.id);
+    },
+    [recordRecent]
+  );
+
+  const handleTabChange = useCallback(
+    (tab: ControlTabId) => {
+      soundEngine.playTick();
+      if (tab === 'recent') {
+        setRecentSnapshotIds(recentIds);
+      }
+      setActiveTab(tab);
+    },
+    [recentIds]
+  );
+
+  const handleToggleFavorite = useCallback(
+    (id: string) => {
+      soundEngine.playTick();
+      toggleFavorite(id);
+    },
+    [toggleFavorite]
+  );
+
+  const handleClearRecent = useCallback(() => {
+    soundEngine.playTick();
+    clearRecent();
+    setRecentSnapshotIds([]);
+  }, [clearRecent]);
+
+  const handleFrameChange = useCallback((nextFrame: BoothFrameId) => {
+    soundEngine.playTick();
+    setFrameId(nextFrame);
+  }, []);
+
+  const handleControlChange = useCallback((key: keyof UserControls, value: number) => {
+    setControls((prev) => ({ ...prev, [key]: value }));
+  }, []);
+
+  const handleResetControls = useCallback(() => {
+    soundEngine.playTick();
+    setControls({ ...activeFilter.defaults });
+  }, [activeFilter]);
+
+  const handleFrameOptionsChange = useCallback((next: Partial<FrameOptions>) => {
+    setFrameOptions((prev) => ({ ...prev, ...next }));
+  }, []);
+
+  const handleStoryPanChange = useCallback((panX: number, panY: number) => {
+    setFrameOptions((prev) => ({ ...prev, storyPanX: panX, storyPanY: panY }));
+  }, []);
+
+  const handleFlipCamera = useCallback(() => {
+    soundEngine.playTick();
+    setFacingMode((prev) => (prev === 'user' ? 'environment' : 'user'));
+  }, []);
+
+  const handleShuffle = useCallback(() => {
+    soundEngine.playTick();
+    const candidates = FILTERS.filter((f) => f.id !== activeFilterId);
+    const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? FILTERS[0];
+    const jitter = (val: number, range: number) =>
+      Math.max(0, Math.min(100, Math.round(val + (Math.random() * 2 - 1) * range)));
+
+    setActiveFilterId(pick.id);
+    setActiveTab(pick.category);
+    setControls({
+      intensity: jitter(pick.defaults.intensity, 12),
+      grain: jitter(pick.defaults.grain, 10),
+      glow: jitter(pick.defaults.glow, 10),
+    });
+    recordRecent(pick.id);
+  }, [activeFilterId, recordRecent]);
+
+  // Keyboard shortcuts: ArrowLeft / ArrowRight cycles visible rail; F toggles favorite
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === 'f' || e.key === 'F') {
+        if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+          handleToggleFavorite(activeFilterId);
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        if (visibleFilters.length === 0) return;
+        e.preventDefault();
+        const idx = visibleFilters.findIndex((f) => f.id === activeFilterId);
+        const delta = e.key === 'ArrowRight' ? 1 : -1;
+        const nextIdx =
+          idx === -1
+            ? delta === 1
+              ? 0
+              : visibleFilters.length - 1
+            : (idx + delta + visibleFilters.length) % visibleFilters.length;
+        handleSelectFilter(visibleFilters[nextIdx], true, true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeFilterId, visibleFilters, handleSelectFilter, handleToggleFavorite]);
+
+  // Handle file upload / drag-and-drop / slot replace
+  const handleFileSelected = useCallback(
+    async (files: FileList, replaceSlotIndex?: number) => {
+      const list = Array.from(files).slice(0, 4);
+      const loaded: LoadedSource[] = [];
+      for (const file of list) {
+        if (!file.type.startsWith('image/')) continue;
+        try {
+          loaded.push(await loadImageFromFile(file));
+        } catch (err) {
+          console.error(err);
+        }
+      }
+      if (loaded.length === 0) return;
+
+      soundEngine.playTick();
+      if (typeof replaceSlotIndex === 'number') {
+        setSources((prev) => {
+          const next = prev.length > 0 ? [...prev] : [];
+          while (next.length < 4 && prev[0]) next.push(prev[0]);
+          next[replaceSlotIndex] = loaded[0];
+          return next.slice(0, 4);
+        });
+        setActiveSlotIndex(null);
+      } else {
+        setSources(loaded);
+      }
+    },
+    []
+  );
+
+  const handleLoadSample = useCallback(async () => {
+    soundEngine.playTick();
+    const sample = await loadSamplePhoto();
+    setSources([sample]);
+  }, []);
+
+  // Render preview in Upload mode whenever source/filter/controls/frame change
+  useEffect(() => {
+    if (sourceMode !== 'upload') return;
+    const renderer = rendererRef.current;
+    const previewCanvas = previewCanvasRef.current;
+    if (!renderer || !previewCanvas || sources.length === 0) return;
+
+    const ctx = previewCanvas.getContext('2d');
+    if (!ctx) return;
+
+    const items = frameId === '4-cut' ? sources : [sources[0]];
+    const processed = items.map((src) =>
+      renderFilteredFrame(
+        renderer,
+        src.element,
+        src.width,
+        src.height,
+        activeFilter,
+        controls,
+        frameOptions,
+        {
+          maxDimension: PREVIEW_MAX_DIM,
+          time: 0.42,
+          bypassFilter: isComparing,
+        }
+      )
+    );
+
+    const frameDef = FRAMES_BY_ID[frameId];
+    frameDef.render(ctx, processed, frameOptions, PREVIEW_MAX_DIM);
+  }, [sourceMode, sources, activeFilter, controls, frameId, frameOptions, isComparing]);
+
+  // Generate live mini thumbnails for the active category when source photo changes
+  useEffect(() => {
+    const primary = sources[0];
+    if (!primary) {
+      setThumbs({});
+      return;
+    }
+
+    let cancelled = false;
+    const missing = visibleFilters.filter((f) => !thumbs[f.id]);
+    if (missing.length === 0) return;
+
+    // Defer slightly so the main viewfinder paints first
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      let thumbRenderer: BoothWebGLRenderer | null = null;
+      try {
+        thumbRenderer = new BoothWebGLRenderer();
+        const updates: Record<string, string> = {};
+        for (const f of missing) {
+          const canvas = renderFilteredFrame(
+            thumbRenderer,
+            primary.element,
+            primary.width,
+            primary.height,
+            f,
+            f.defaults,
+            { ...frameOptions, showDateStamp: false },
+            { maxDimension: THUMB_MAX_DIM, time: 0.42 }
+          );
+          updates[f.id] = canvas.toDataURL('image/jpeg', 0.8);
+        }
+        if (!cancelled) {
+          setThumbs((prev) => ({ ...prev, ...updates }));
+        }
+      } catch (err) {
+        console.error('Thumb render error:', err);
+      } finally {
+        thumbRenderer?.dispose();
+      }
+    }, 30);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [sources, visibleFilters, frameOptions, thumbs]);
+
+  // Clear cached thumbnails whenever the primary image changes
+  const primaryEl = sources[0]?.element ?? null;
+  useEffect(() => {
+    setThumbs({});
+  }, [primaryEl]);
+
+  // Camera stream lifecycle (safe track release + iOS inline + constraint fallback)
+  useEffect(() => {
+    if (sourceMode !== 'camera') {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+      setCameraReady(false);
+      setCameraError(null);
+      return;
+    }
+
+    let active = true;
+    const stopActiveStream = () => {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+    };
+
+    const startCamera = async () => {
+      setCameraReady(false);
+      setCameraError(null);
+      stopActiveStream();
+
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+        if (active) {
+          setCameraError('Camera API requires HTTPS or localhost.');
+        }
+        return;
+      }
+
+      // Brief pause so mobile hardware fully releases the previous camera before reopening
+      await sleep(160);
+      if (!active) return;
+
+      const isMobilePortrait = window.innerWidth < 768;
+      const primaryConstraints: MediaStreamConstraints = {
+        video: {
+          facingMode: { ideal: facingMode },
+          width: { ideal: isMobilePortrait ? 1080 : 1280 },
+          height: { ideal: isMobilePortrait ? 1920 : 960 },
+        },
+        audio: false,
+      };
+      const fallbackConstraints: MediaStreamConstraints = {
+        video: { facingMode: { ideal: facingMode } },
+        audio: false,
+      };
+
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(primaryConstraints);
+      } catch {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(fallbackConstraints);
+        } catch (err) {
+          if (active) {
+            setCameraReady(false);
+            setCameraError(
+              (err as Error)?.message || 'Permission denied or no camera available.'
+            );
+          }
+          return;
+        }
+      }
+
+      if (!active) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      const video = document.createElement('video');
+      video.playsInline = true;
+      video.setAttribute('playsinline', 'true');
+      video.muted = true;
+      video.autoplay = true;
+      video.srcObject = stream;
+      videoRef.current = video;
+      streamRef.current = stream;
+
+      try {
+        await video.play();
+      } catch (err) {
+        if (active) {
+          setCameraReady(false);
+          setCameraError((err as Error)?.message || 'Could not start camera preview.');
+        }
+        return;
+      }
+
+      if (active) {
+        setCameraError(null);
+        setCameraReady(true);
+      }
+    };
+
+    startCamera();
+
+    return () => {
+      active = false;
+      stopActiveStream();
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
+        videoRef.current = null;
+      }
+    };
+  }, [sourceMode, facingMode, cameraRetryKey]);
+
+  // Live 30–60fps WebGL2 camera render loop (smart mirroring: front only)
+  useEffect(() => {
+    if (sourceMode !== 'camera' || !cameraReady) return;
+
+    const tick = () => {
+      const video = videoRef.current;
+      const renderer = rendererRef.current;
+      const previewCanvas = previewCanvasRef.current;
+
+      if (video && renderer && previewCanvas && video.readyState >= 2) {
+        const vw = video.videoWidth || 1280;
+        const vh = video.videoHeight || 720;
+        const ctx = previewCanvas.getContext('2d');
+        if (ctx) {
+          timeRef.current += 0.016;
+          const {
+            activeFilter: f,
+            controls: c,
+            frameOptions: fo,
+            isComparing: cmp,
+            facingMode: fm,
+          } = liveStateRef.current;
+
+          const frameCanvas = document.createElement('canvas');
+          frameCanvas.width = vw;
+          frameCanvas.height = vh;
+          const mctx = frameCanvas.getContext('2d')!;
+          if (fm === 'user') {
+            mctx.translate(vw, 0);
+            mctx.scale(-1, 1);
+          }
+          mctx.drawImage(video, 0, 0, vw, vh);
+
+          const processed = renderFilteredFrame(
+            renderer,
+            frameCanvas,
+            vw,
+            vh,
+            f,
+            c,
+            fo,
+            {
+              maxDimension: PREVIEW_MAX_DIM,
+              time: timeRef.current,
+              bypassFilter: cmp,
+            }
+          );
+
+          previewCanvas.width = processed.width;
+          previewCanvas.height = processed.height;
+          ctx.drawImage(processed, 0, 0);
+        }
+      }
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, [sourceMode, cameraReady]);
+
+  // Capture a single raw frame from the active webcam (mirror front camera only)
+  const captureRawVideoFrame = useCallback((): LoadedSource | null => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2) return null;
+    const vw = video.videoWidth || 1280;
+    const vh = video.videoHeight || 720;
+    const canvas = document.createElement('canvas');
+    canvas.width = vw;
+    canvas.height = vh;
+    const ctx = canvas.getContext('2d')!;
+    if (liveStateRef.current.facingMode === 'user') {
+      ctx.translate(vw, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, 0, 0, vw, vh);
+    return { element: canvas, width: vw, height: vh };
+  }, []);
+
+  const triggerFlash = useCallback(() => {
+    setShowFlash(true);
+    setTimeout(() => setShowFlash(false), 380);
+  }, []);
+
+  // Shutter handler (supports single shot, 3s countdown, and 4-cut burst)
+  const handleShutter = useCallback(async () => {
+    if (!cameraReady || countdown !== null || burstIndex !== null) return;
+
+    const runCountdown = async (secs: number) => {
+      for (let s = secs; s >= 1; s--) {
+        setCountdown(s);
+        soundEngine.playBeep(s === 1);
+        await sleep(950);
+      }
+      setCountdown(null);
+    };
+
+    if (frameId === '4-cut') {
+      const captured: LoadedSource[] = [];
+      for (let i = 0; i < 4; i++) {
+        setBurstIndex(i);
+        if (i === 0 && useTimer) {
+          await runCountdown(3);
+        } else if (i > 0) {
+          await sleep(2000);
+        }
+        soundEngine.playShutter();
+        triggerFlash();
+        const frame = captureRawVideoFrame();
+        if (frame) captured.push(frame);
+      }
+      setBurstIndex(null);
+      if (captured.length > 0) {
+        setSources(captured);
+        setSourceMode('upload');
+      }
+    } else {
+      if (useTimer) {
+        await runCountdown(3);
+      }
+      soundEngine.playShutter();
+      triggerFlash();
+      const frame = captureRawVideoFrame();
+      if (frame) {
+        setSources([frame]);
+        setSourceMode('upload');
+      }
+    }
+  }, [cameraReady, countdown, burstIndex, frameId, useTimer, captureRawVideoFrame, triggerFlash]);
+
+  // Save full-res PNG (or native mobile Share Sheet)
+  const handleSave = useCallback(() => {
+    if (isSaving) return;
+
+    let exportSources = sources;
+    if (sourceMode === 'camera') {
+      const liveFrame = captureRawVideoFrame();
+      if (!liveFrame) return;
+      exportSources = [liveFrame];
+    }
+    if (exportSources.length === 0) return;
+
+    setIsSaving(true);
+    setIsPrinting(true);
+    soundEngine.playPrint();
+
+    setTimeout(async () => {
+      try {
+        await exportBoothImage(exportSources, activeFilter, controls, frameId, frameOptions);
+      } catch (err) {
+        console.error('Export failed:', err);
+      } finally {
+        setIsSaving(false);
+        setTimeout(() => setIsPrinting(false), 380);
+      }
+    }, 60);
+  }, [isSaving, sources, sourceMode, captureRawVideoFrame, activeFilter, controls, frameId, frameOptions]);
+
+  const canSave = sourceMode === 'camera' ? cameraReady : sources.length > 0;
+
+  return (
+    <div className="h-[100dvh] w-full bg-[#0B0B0C] text-[#F2F1ED] flex flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <TopBar
+        sourceMode={sourceMode}
+        onSourceModeChange={(m) => {
+          soundEngine.playTick();
+          setSourceMode(m);
+        }}
+        frameId={frameId}
+        onFrameChange={handleFrameChange}
+        soundEnabled={soundEnabled}
+        onToggleSound={() => setSoundEnabled((prev) => !prev)}
+        onShuffle={handleShuffle}
+        onSave={handleSave}
+        canSave={canSave}
+        isSaving={isSaving}
+      />
+
+      <Viewfinder
+        sourceMode={sourceMode}
+        onSwitchToUpload={() => {
+          soundEngine.playTick();
+          setSourceMode('upload');
+        }}
+        hasPhoto={sources.length > 0}
+        frameId={frameId}
+        storyFit={frameOptions.storyFit}
+        showStoryGuide={frameOptions.showStoryGuide}
+        storyPanX={frameOptions.storyPanX}
+        storyPanY={frameOptions.storyPanY}
+        onStoryPanChange={handleStoryPanChange}
+        filterCode={activeFilter.code}
+        filterName={activeFilter.name}
+        previewCanvasRef={previewCanvasRef}
+        isDragging={isDragging}
+        onDragStateChange={setIsDragging}
+        onFileSelected={handleFileSelected}
+        onLoadSample={handleLoadSample}
+        isComparing={isComparing}
+        onCompareChange={setIsComparing}
+        isPrinting={isPrinting}
+        cameraReady={cameraReady}
+        cameraError={cameraError}
+        onRetryCamera={() => setCameraRetryKey((k) => k + 1)}
+        onFlipCamera={handleFlipCamera}
+        facingMode={facingMode}
+        useTimer={useTimer}
+        onToggleTimer={() => {
+          soundEngine.playTick();
+          setUseTimer((t) => !t);
+        }}
+        countdown={countdown}
+        burstIndex={burstIndex}
+        showFlash={showFlash}
+        onShutter={handleShutter}
+        slotCount={sources.length}
+        activeSlotIndex={activeSlotIndex}
+        onRequestSlotReplace={setActiveSlotIndex}
+      />
+
+      <ControlDeck
+        activeTab={activeTab}
+        onTabChange={handleTabChange}
+        visibleFilters={visibleFilters}
+        activeFilter={activeFilter}
+        onSelectFilter={(f) => handleSelectFilter(f, true, true)}
+        controls={controls}
+        onControlChange={handleControlChange}
+        onResetControls={handleResetControls}
+        thumbs={thumbs}
+        frameId={frameId}
+        frameOptions={frameOptions}
+        onFrameOptionsChange={handleFrameOptionsChange}
+        favoriteCount={favoriteIds.length}
+        isFavorite={isFavorite}
+        onToggleFavorite={handleToggleFavorite}
+        onClearRecent={handleClearRecent}
+      />
+      <Analytics />
+    </div>
+  );
+}
+
+export default App;
