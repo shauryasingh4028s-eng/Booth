@@ -35,6 +35,7 @@ interface ViewfinderProps {
   burstIndex: number | null;
   showFlash: boolean;
   onShutter: () => void;
+  toastMessage: string | null;
   // 4-Cut slots
   slotCount: number;
   activeSlotIndex: number | null;
@@ -72,6 +73,7 @@ export function Viewfinder({
   burstIndex,
   showFlash,
   onShutter,
+  toastMessage,
   slotCount,
   activeSlotIndex,
   onRequestSlotReplace,
@@ -487,6 +489,13 @@ export function Viewfinder({
         {/* Camera Flash Overlay */}
         {showFlash && (
           <div className="pointer-events-none absolute inset-0 bg-white animate-flash z-40" />
+        )}
+
+        {/* Non-intrusive top-center toast pill */}
+        {toastMessage && (
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-[3px] bg-[#141416]/90 border border-white/[0.14] text-[9px] font-mono tracking-[0.14em] uppercase text-[#F2F1ED] backdrop-blur-sm z-40">
+            {toastMessage}
+          </div>
         )}
       </div>
     </main>

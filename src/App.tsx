@@ -45,12 +45,18 @@ export function App() {
     fourCutColor: 'white',
     polaroidCaption: '',
     showDateStamp: true,
+    dateStampMode: 'off',
     storyFit: 'fill',
     storyMatteColor: 'obsidian',
     storyPanX: 0,
     storyPanY: 0,
     showStoryGuide: false,
   });
+
+  // Track pasted object URLs for clean revocation
+  const objectUrlsRef = useRef<string[]>([]);
+  const toastTimerRef = useRef<number | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Upload sources (array of 1..4 photos; slot 0 is primary)
   const [sources, setSources] = useState<LoadedSource[]>([]);
@@ -178,7 +184,28 @@ export function App() {
   }, [activeFilter]);
 
   const handleFrameOptionsChange = useCallback((next: Partial<FrameOptions>) => {
+    if (next.dateStampMode !== undefined || next.showDateStamp !== undefined) {
+      soundEngine.playTick();
+    }
     setFrameOptions((prev) => ({ ...prev, ...next }));
+  }, []);
+
+  // Revoke any created object URLs on unmount
+  useEffect(() => {
+    return () => {
+      objectUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+      objectUrlsRef.current = [];
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 1500);
   }, []);
 
   const handleStoryPanChange = useCallback((panX: number, panY: number) => {
@@ -261,6 +288,12 @@ export function App() {
       }
       if (loaded.length === 0) return;
 
+      // Revoke old pasted object URLs when replacing the full set
+      if (typeof replaceSlotIndex !== 'number') {
+        objectUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+        objectUrlsRef.current = [];
+      }
+
       soundEngine.playTick();
       if (typeof replaceSlotIndex === 'number') {
         setSources((prev) => {
@@ -276,6 +309,79 @@ export function App() {
     },
     []
   );
+
+  // Global Ctrl+V / Cmd+V clipboard image paste
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+
+      let imageFile: File | null = null;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.type.startsWith('image/')) {
+          imageFile = item.getAsFile();
+          if (imageFile) break;
+        }
+      }
+
+      // If no image in clipboard, allow normal text pasting inside inputs/textareas
+      if (!imageFile) {
+        const active = document.activeElement as HTMLElement | null;
+        if (
+          active &&
+          (active.tagName === 'INPUT' ||
+            active.tagName === 'TEXTAREA' ||
+            active.isContentEditable)
+        ) {
+          return;
+        }
+        return;
+      }
+
+      e.preventDefault();
+      const objUrl = URL.createObjectURL(imageFile);
+      objectUrlsRef.current.push(objUrl);
+
+      const img = new Image();
+      img.onload = () => {
+        const loaded: LoadedSource = {
+          element: img,
+          width: img.naturalWidth || img.width,
+          height: img.naturalHeight || img.height,
+        };
+
+        // Switch out of camera mode cleanly so tracks stop immediately
+        setSourceMode('upload');
+
+        if (frameId === '4-cut') {
+          setSources((prev) => {
+            if (prev.length < 4) {
+              return [...prev, loaded];
+            }
+            const next = [...prev];
+            const slot = activeSlotIndex ?? 3;
+            next[slot] = loaded;
+            return next;
+          });
+          setActiveSlotIndex(null);
+        } else {
+          setSources([loaded]);
+        }
+
+        soundEngine.playTick();
+        showToast('PASTED FROM CLIPBOARD');
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        objectUrlsRef.current = objectUrlsRef.current.filter((u) => u !== objUrl);
+      };
+      img.src = objUrl;
+    };
+
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [frameId, activeSlotIndex, showToast]);
 
   const handleLoadSample = useCallback(async () => {
     soundEngine.playTick();
@@ -699,6 +805,7 @@ export function App() {
         burstIndex={burstIndex}
         showFlash={showFlash}
         onShutter={handleShutter}
+        toastMessage={toastMessage}
         slotCount={sources.length}
         activeSlotIndex={activeSlotIndex}
         onRequestSlotReplace={setActiveSlotIndex}

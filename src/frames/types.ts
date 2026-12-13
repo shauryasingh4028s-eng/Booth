@@ -6,10 +6,13 @@ export type StoryFitMode = 'fill' | 'blur' | 'matte';
 
 export type StoryMatteColorId = 'obsidian' | 'cream' | 'white';
 
+export type DateStampMode = 'off' | 'today' | '98';
+
 export interface FrameOptions {
   fourCutColor: FourCutColorId;
   polaroidCaption: string;
   showDateStamp: boolean;
+  dateStampMode: DateStampMode;
   storyFit: StoryFitMode;
   storyMatteColor: StoryMatteColorId;
   storyPanX: number; // -1..1

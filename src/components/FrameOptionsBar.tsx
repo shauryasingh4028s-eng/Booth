@@ -1,7 +1,8 @@
-import { Grid } from 'lucide-react';
+import { Calendar, Grid } from 'lucide-react';
 import { FOUR_CUT_COLORS, STORY_MATTE_COLORS } from '../frames/registry';
 import type {
   BoothFrameId,
+  DateStampMode,
   FourCutColorId,
   FrameOptions,
   StoryFitMode,
@@ -28,6 +29,19 @@ export function FrameOptionsBar({
   const showStory = frameId === 'story';
   const showPolaroid = frameId === 'polaroid';
   const showFourCut = frameId === '4-cut';
+
+  const cycleStamp = () => {
+    const order: DateStampMode[] = ['off', 'today', '98'];
+    const next = order[(order.indexOf(options.dateStampMode) + 1) % order.length];
+    onChangeOptions({ dateStampMode: next });
+  };
+
+  const stampLabel =
+    options.dateStampMode === 'today'
+      ? "TODAY"
+      : options.dateStampMode === '98'
+        ? "'98"
+        : 'STAMP';
 
   return (
     <div className="flex items-center gap-2.5 flex-nowrap">
@@ -142,7 +156,7 @@ export function FrameOptionsBar({
       )}
 
       {/* Optional Disposable date stamp toggle */}
-      {hasDateStampFilter && (
+      {hasDateStampFilter && options.dateStampMode === 'off' && (
         <button
           type="button"
           onClick={() => onChangeOptions({ showDateStamp: !options.showDateStamp })}
@@ -155,6 +169,26 @@ export function FrameOptionsBar({
           DATE {options.showDateStamp ? 'ON' : 'OFF'}
         </button>
       )}
+
+      {/* Universal 90s LCD Date Stamp toggle (cycles OFF -> TODAY -> '98) */}
+      <button
+        type="button"
+        onClick={cycleStamp}
+        title="Cycle 90s LCD date stamp (OFF / TODAY / '98)"
+        aria-label={`90s LCD date stamp: ${options.dateStampMode}`}
+        className={`h-6 px-2 flex items-center gap-1 rounded-[3px] border text-[9px] font-mono tracking-[0.12em] uppercase transition-colors cursor-pointer shrink-0 ${
+          options.dateStampMode !== 'off'
+            ? 'border-[#FF4D00] text-[#F2F1ED] bg-[#FF4D00]/12'
+            : 'border-white/[0.08] text-[#7A7A82] hover:text-[#F2F1ED]'
+        }`}
+      >
+        <Calendar
+          size={11}
+          strokeWidth={1.5}
+          className={options.dateStampMode !== 'off' ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
+        />
+        <span>{stampLabel}</span>
+      </button>
     </div>
   );
 }

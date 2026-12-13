@@ -54,7 +54,8 @@ export function renderFilteredFrame(
     renderer.canvas,
     filter.params.postMode,
     controls,
-    frameOptions.showDateStamp
+    frameOptions.showDateStamp,
+    frameOptions.dateStampMode
   );
   return out;
 }

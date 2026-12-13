@@ -1,4 +1,5 @@
 import type { CanvasPostMode, UserControls } from '../filters/types';
+import type { DateStampMode } from '../frames/types';
 
 function formatVhsDate(): string {
   const now = new Date();
@@ -13,9 +14,45 @@ function formatFilmDate(): string {
   return "'98 07 24";
 }
 
+function formatStampDate(mode: 'today' | '98'): string {
+  const now = new Date();
+  const yy = mode === '98' ? '98' : String(now.getFullYear()).slice(-2);
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `'${yy} ${mm} ${dd}`;
+}
+
+function drawLcdDateStamp(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  text: string,
+  alpha = 0.94
+): void {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const fontSize = Math.max(10, Math.round(w * 0.026));
+  const padX = Math.round(w * 0.035);
+  const padY = Math.round(h * 0.035);
+  ctx.font = `600 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'bottom';
+  // Authentic 90s quartz date-back phosphor glow
+  ctx.shadowColor = 'rgba(255, 90, 0, 0.65)';
+  ctx.shadowBlur = Math.max(6, Math.round(fontSize * 0.42));
+  ctx.fillStyle = '#FF6B1A';
+  ctx.fillText(text, w - padX, h - padY);
+  // Subtle crisp core pass for LCD readability
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = 'rgba(255, 168, 92, 0.65)';
+  ctx.fillText(text, w - padX, h - padY);
+  ctx.restore();
+}
+
 /**
  * Applies optional 2D Canvas post-processing passes (Floyd-Steinberg dithering,
- * ASCII Terminal reconstruction, VHS Camcorder overlay, Disposable orange date stamp).
+ * ASCII Terminal reconstruction, VHS Camcorder overlay, Disposable orange date stamp,
+ * and universal toggleable 90s LCD date stamp).
  * Guarantees 100% pixel-identical output between live preview and full-res export.
  */
 export function applyCanvasPostProcess(
@@ -23,16 +60,18 @@ export function applyCanvasPostProcess(
   sourceCanvas: HTMLCanvasElement,
   mode: CanvasPostMode | undefined,
   controls: UserControls,
-  showDateStamp = true
+  showDateStamp = true,
+  dateStampMode: DateStampMode = 'off'
 ): void {
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
   ctx.clearRect(0, 0, w, h);
   ctx.drawImage(sourceCanvas, 0, 0, w, h);
 
-  if (!mode || mode === 'none' || controls.intensity <= 0) return;
+  const renderPost = () => {
+    if (!mode || mode === 'none' || controls.intensity <= 0) return;
 
-  const alpha = Math.max(0, Math.min(1, controls.intensity / 100));
+    const alpha = Math.max(0, Math.min(1, controls.intensity / 100));
 
   if (mode === 'floyd-steinberg') {
     // True Floyd-Steinberg error-diffusion dithering (Thermal Receipt printer)
@@ -182,20 +221,15 @@ export function applyCanvasPostProcess(
     return;
   }
 
-  if (mode === 'date-stamp' && showDateStamp) {
-    ctx.save();
-    ctx.globalAlpha = alpha * 0.95;
-    const fontSize = Math.max(12, Math.round(Math.min(w, h) * 0.042));
-    const padX = Math.round(w * 0.055);
-    const padY = Math.round(h * 0.06);
-    ctx.font = `600 ${fontSize}px "JetBrains Mono", monospace`;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'bottom';
-    // Glowing orange quartz film date stamp
-    ctx.shadowColor = '#FF4D00';
-    ctx.shadowBlur = Math.max(6, Math.round(fontSize * 0.45));
-    ctx.fillStyle = '#FF7A2E';
-    ctx.fillText(formatFilmDate(), w - padX, h - padY);
-    ctx.restore();
+  if (mode === 'date-stamp' && showDateStamp && dateStampMode === 'off') {
+    drawLcdDateStamp(ctx, w, h, formatFilmDate(), alpha * 0.95);
+  }
+  };
+
+  renderPost();
+
+  // Universal toggleable 90s LCD date stamp (burned before outer Booth frames)
+  if (dateStampMode !== 'off') {
+    drawLcdDateStamp(ctx, w, h, formatStampDate(dateStampMode), 0.95);
   }
 }

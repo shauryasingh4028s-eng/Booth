@@ -47,11 +47,6 @@ export function ControlDeck({
   const [mobileTuneOpen, setMobileTuneOpen] = useState(false);
 
   const hasDateStampFilter = activeFilter.params.postMode === 'date-stamp';
-  const showContextBar =
-    frameId === 'story' ||
-    frameId === 'polaroid' ||
-    frameId === '4-cut' ||
-    hasDateStampFilter;
 
   const sliders: Array<{ key: keyof UserControls; label: string }> = [
     { key: 'intensity', label: 'INTENSITY' },
@@ -67,17 +62,15 @@ export function ControlDeck({
       className="shrink-0 w-full bg-[#141416] border-t border-white/[0.08] flex flex-col select-none z-20"
       aria-label="Filter and optics control deck"
     >
-      {/* Contextual Frame Options bar on mobile (when active) */}
-      {showContextBar && (
-        <div className="md:hidden border-b border-white/[0.06] px-3 py-1.5 flex items-center overflow-x-auto no-scrollbar overscroll-x-contain bg-[#111113]">
-          <FrameOptionsBar
-            frameId={frameId}
-            options={frameOptions}
-            onChangeOptions={onFrameOptionsChange}
-            hasDateStampFilter={hasDateStampFilter}
-          />
-        </div>
-      )}
+      {/* Contextual Frame Options bar on mobile (always accessible for STAMP) */}
+      <div className="md:hidden border-b border-white/[0.06] px-3 py-1.5 flex items-center overflow-x-auto no-scrollbar overscroll-x-contain bg-[#111113]">
+        <FrameOptionsBar
+          frameId={frameId}
+          options={frameOptions}
+          onChangeOptions={onFrameOptionsChange}
+          hasDateStampFilter={hasDateStampFilter}
+        />
+      </div>
 
       {/* Top Strip: Quick Utility Tabs + 7 Category Tabs + Desktop Frame Options / Mobile TUNE */}
       <div className="min-h-9 border-b border-white/[0.08] px-3 sm:px-4 flex items-center justify-between gap-2">
@@ -164,17 +157,15 @@ export function ControlDeck({
           })}
         </div>
 
-        {/* Desktop contextual frame options */}
-        {showContextBar && (
-          <div className="hidden md:flex items-center shrink-0 py-1">
-            <FrameOptionsBar
-              frameId={frameId}
-              options={frameOptions}
-              onChangeOptions={onFrameOptionsChange}
-              hasDateStampFilter={hasDateStampFilter}
-            />
-          </div>
-        )}
+        {/* Desktop contextual frame options & STAMP switch */}
+        <div className="hidden md:flex items-center shrink-0 py-1">
+          <FrameOptionsBar
+            frameId={frameId}
+            options={frameOptions}
+            onChangeOptions={onFrameOptionsChange}
+            hasDateStampFilter={hasDateStampFilter}
+          />
+        </div>
 
         {/* Mobile TUNE toggle button */}
         <button

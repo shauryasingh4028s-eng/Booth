@@ -1,11 +1,9 @@
 export type FilterCategoryId =
   | 'night'
   | 'film'
-  | 'y2k'
-  | 'art'
   | 'mood'
-  | 'print'
-  | 'optics';
+  | 'y2k'
+  | 'fx';
 
 export interface FilterCategory {
   id: FilterCategoryId;
