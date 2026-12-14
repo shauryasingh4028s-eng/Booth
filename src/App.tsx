@@ -3,12 +3,18 @@ import { Analytics } from '@vercel/analytics/react';
 import { TopBar, type SourceMode } from './components/TopBar';
 import { Viewfinder } from './components/Viewfinder';
 import { ControlDeck, type ControlTabId } from './components/ControlDeck';
+import { PrintEjectModal } from './components/PrintEjectModal';
 import { FILTERS, FILTERS_BY_ID, getFiltersByCategory } from './filters/registry';
 import type { FilterDefinition, UserControls } from './filters/types';
 import { FRAMES_BY_ID } from './frames/registry';
 import type { BoothFrameId, FrameOptions } from './frames/types';
 import { BoothWebGLRenderer } from './engine/webglRenderer';
-import { exportBoothImage, renderFilteredFrame } from './engine/exportPipeline';
+import {
+  downloadOrShareArtifact,
+  renderExportArtifact,
+  renderFilteredFrame,
+  type ExportArtifact,
+} from './engine/exportPipeline';
 import { loadImageFromFile, loadSamplePhoto, type LoadedSource } from './utils/samplePhoto';
 import { soundEngine } from './audio/soundEngine';
 import { useFilterCollections } from './hooks/useFilterCollections';
@@ -46,12 +52,21 @@ export function App() {
     polaroidCaption: '',
     showDateStamp: true,
     dateStampMode: 'off',
+    leakMode: 'off',
     storyFit: 'fill',
     storyMatteColor: 'obsidian',
     storyPanX: 0,
     storyPanY: 0,
+    storySlotPans: [
+      { x: 0, y: 0 },
+      { x: 0, y: 0 },
+      { x: 0, y: 0 },
+    ],
     showStoryGuide: false,
   });
+
+  // Print Ejection & 3D Tilt Inspection artifact
+  const [ejectArtifact, setEjectArtifact] = useState<ExportArtifact | null>(null);
 
   // Track pasted object URLs for clean revocation
   const objectUrlsRef = useRef<string[]>([]);
@@ -60,6 +75,8 @@ export function App() {
 
   // Upload sources (array of 1..4 photos; slot 0 is primary)
   const [sources, setSources] = useState<LoadedSource[]>([]);
+  // Bundled local sample portrait used strictly as default thumbnail preview before upload
+  const [sampleThumbSource, setSampleThumbSource] = useState<LoadedSource | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isComparing, setIsComparing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -71,9 +88,10 @@ export function App() {
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraRetryKey, setCameraRetryKey] = useState(0);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
-  const [useTimer, setUseTimer] = useState(false);
+  const [timerSeconds, setTimerSeconds] = useState<3 | 5>(3);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [burstIndex, setBurstIndex] = useState<number | null>(null);
+  const [retakeSlotIndex, setRetakeSlotIndex] = useState<number | null>(null);
   const [showFlash, setShowFlash] = useState(false);
 
   // Live thumbnail data URLs keyed by filter id
@@ -184,7 +202,11 @@ export function App() {
   }, [activeFilter]);
 
   const handleFrameOptionsChange = useCallback((next: Partial<FrameOptions>) => {
-    if (next.dateStampMode !== undefined || next.showDateStamp !== undefined) {
+    if (
+      next.dateStampMode !== undefined ||
+      next.showDateStamp !== undefined ||
+      next.leakMode !== undefined
+    ) {
       soundEngine.playTick();
     }
     setFrameOptions((prev) => ({ ...prev, ...next }));
@@ -208,8 +230,23 @@ export function App() {
     }, 1500);
   }, []);
 
-  const handleStoryPanChange = useCallback((panX: number, panY: number) => {
-    setFrameOptions((prev) => ({ ...prev, storyPanX: panX, storyPanY: panY }));
+  const handleStoryPanChange = useCallback((panX: number, panY: number, slotIndex?: number) => {
+    setFrameOptions((prev) => {
+      if (typeof slotIndex === 'number') {
+        const nextPans: [
+          { x: number; y: number },
+          { x: number; y: number },
+          { x: number; y: number }
+        ] = [
+          { ...prev.storySlotPans[0] },
+          { ...prev.storySlotPans[1] },
+          { ...prev.storySlotPans[2] },
+        ];
+        nextPans[slotIndex] = { x: panX, y: panY };
+        return { ...prev, storySlotPans: nextPans };
+      }
+      return { ...prev, storyPanX: panX, storyPanY: panY };
+    });
   }, []);
 
   const handleFlipCamera = useCallback(() => {
@@ -399,8 +436,11 @@ export function App() {
     const ctx = previewCanvas.getContext('2d');
     if (!ctx) return;
 
-    const items = frameId === '4-cut' ? sources : [sources[0]];
-    const processed = items.map((src) =>
+    const isMultiStory =
+      frameId === 'story' &&
+      (frameOptions.storyFit === 'hero-bw' || frameOptions.storyFit === 'contact');
+    const items = frameId === '4-cut' || isMultiStory ? sources : [sources[0]];
+    const processed = items.map((src, idx) =>
       renderFilteredFrame(
         renderer,
         src.element,
@@ -413,6 +453,7 @@ export function App() {
           maxDimension: PREVIEW_MAX_DIM,
           time: 0.42,
           bypassFilter: isComparing,
+          slotSeed: idx,
         }
       )
     );
@@ -421,10 +462,23 @@ export function App() {
     frameDef.render(ctx, processed, frameOptions, PREVIEW_MAX_DIM);
   }, [sourceMode, sources, activeFilter, controls, frameId, frameOptions, isComparing]);
 
-  // Generate live mini thumbnails for the active category when source photo changes
+  // Preload local sample portrait once for default filter rail thumbnails
   useEffect(() => {
-    const primary = sources[0];
-    if (!primary) {
+    let active = true;
+    loadSamplePhoto().then((loaded) => {
+      if (active) setSampleThumbSource(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const thumbSource = sources[0] ?? sampleThumbSource;
+  const thumbSourceEl = thumbSource?.element ?? null;
+
+  // Generate live mini thumbnails for the active tab using user photo or default sample portrait
+  useEffect(() => {
+    if (!thumbSource) {
       setThumbs({});
       return;
     }
@@ -443,12 +497,12 @@ export function App() {
         for (const f of missing) {
           const canvas = renderFilteredFrame(
             thumbRenderer,
-            primary.element,
-            primary.width,
-            primary.height,
+            thumbSource.element,
+            thumbSource.width,
+            thumbSource.height,
             f,
             f.defaults,
-            { ...frameOptions, showDateStamp: false },
+            { ...frameOptions, showDateStamp: false, dateStampMode: 'off', leakMode: 'off' },
             { maxDimension: THUMB_MAX_DIM, time: 0.42 }
           );
           updates[f.id] = canvas.toDataURL('image/jpeg', 0.8);
@@ -467,13 +521,12 @@ export function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [sources, visibleFilters, frameOptions, thumbs]);
+  }, [thumbSource, visibleFilters, frameOptions, thumbs]);
 
-  // Clear cached thumbnails whenever the primary image changes
-  const primaryEl = sources[0]?.element ?? null;
+  // Clear cached thumbnails whenever the thumbnail source image changes
   useEffect(() => {
     setThumbs({});
-  }, [primaryEl]);
+  }, [thumbSourceEl]);
 
   // Camera stream lifecycle (safe track release + iOS inline + constraint fallback)
   useEffect(() => {
@@ -674,7 +727,14 @@ export function App() {
     setTimeout(() => setShowFlash(false), 380);
   }, []);
 
-  // Shutter handler (supports single shot, 3s countdown, and 4-cut burst)
+  // Trigger single-slot retake flow for 4-CUT / CONTACT
+  const handleRetakeSlot = useCallback((slotIdx: number) => {
+    soundEngine.playTick();
+    setRetakeSlotIndex(slotIdx);
+    setSourceMode('camera');
+  }, []);
+
+  // Shutter handler (single shot, 3S/5S countdown, multi-shot burst, and single-slot retake)
   const handleShutter = useCallback(async () => {
     if (!cameraReady || countdown !== null || burstIndex !== null) return;
 
@@ -687,13 +747,33 @@ export function App() {
       setCountdown(null);
     };
 
-    if (frameId === '4-cut') {
+    // Single-slot retake: replace only the targeted slot and return to review
+    if (retakeSlotIndex !== null) {
+      await runCountdown(timerSeconds);
+      soundEngine.playShutter();
+      triggerFlash();
+      const frame = captureRawVideoFrame();
+      if (frame) {
+        setSources((prev) => {
+          const next = [...prev];
+          next[retakeSlotIndex] = frame;
+          return next;
+        });
+      }
+      setRetakeSlotIndex(null);
+      setSourceMode('upload');
+      return;
+    }
+
+    const isContactBurst = frameId === 'story' && frameOptions.storyFit === 'contact';
+    if (frameId === '4-cut' || isContactBurst) {
+      const totalShots = frameId === '4-cut' ? 4 : 3;
       const captured: LoadedSource[] = [];
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < totalShots; i++) {
         setBurstIndex(i);
-        if (i === 0 && useTimer) {
-          await runCountdown(3);
-        } else if (i > 0) {
+        if (i === 0) {
+          await runCountdown(timerSeconds);
+        } else {
           await sleep(2000);
         }
         soundEngine.playShutter();
@@ -707,9 +787,7 @@ export function App() {
         setSourceMode('upload');
       }
     } else {
-      if (useTimer) {
-        await runCountdown(3);
-      }
+      await runCountdown(timerSeconds);
       soundEngine.playShutter();
       triggerFlash();
       const frame = captureRawVideoFrame();
@@ -718,9 +796,19 @@ export function App() {
         setSourceMode('upload');
       }
     }
-  }, [cameraReady, countdown, burstIndex, frameId, useTimer, captureRawVideoFrame, triggerFlash]);
+  }, [
+    cameraReady,
+    countdown,
+    burstIndex,
+    retakeSlotIndex,
+    frameId,
+    frameOptions.storyFit,
+    timerSeconds,
+    captureRawVideoFrame,
+    triggerFlash,
+  ]);
 
-  // Save full-res PNG (or native mobile Share Sheet)
+  // Save full-res PNG -> open physical Print Ejection 3D Inspection overlay
   const handleSave = useCallback(() => {
     if (isSaving) return;
 
@@ -738,7 +826,19 @@ export function App() {
 
     setTimeout(async () => {
       try {
-        await exportBoothImage(exportSources, activeFilter, controls, frameId, frameOptions);
+        const artifact = await renderExportArtifact(
+          exportSources,
+          activeFilter,
+          controls,
+          frameId,
+          frameOptions
+        );
+        if (artifact) {
+          setEjectArtifact((prev) => {
+            if (prev) URL.revokeObjectURL(prev.objectUrl);
+            return artifact;
+          });
+        }
       } catch (err) {
         console.error('Export failed:', err);
       } finally {
@@ -748,6 +848,23 @@ export function App() {
     }, 60);
   }, [isSaving, sources, sourceMode, captureRawVideoFrame, activeFilter, controls, frameId, frameOptions]);
 
+  const handleCloseEject = useCallback(() => {
+    setEjectArtifact((prev) => {
+      if (prev) URL.revokeObjectURL(prev.objectUrl);
+      return null;
+    });
+  }, []);
+
+  const handleDownloadArtifact = useCallback(
+    (overrideArtifact?: ExportArtifact) => {
+      const target = overrideArtifact ?? ejectArtifact;
+      if (!target) return;
+      soundEngine.playTick();
+      downloadOrShareArtifact(target);
+    },
+    [ejectArtifact]
+  );
+
   const canSave = sourceMode === 'camera' ? cameraReady : sources.length > 0;
 
   return (
@@ -756,6 +873,7 @@ export function App() {
         sourceMode={sourceMode}
         onSourceModeChange={(m) => {
           soundEngine.playTick();
+          if (m === 'upload') setRetakeSlotIndex(null);
           setSourceMode(m);
         }}
         frameId={frameId}
@@ -780,6 +898,7 @@ export function App() {
         showStoryGuide={frameOptions.showStoryGuide}
         storyPanX={frameOptions.storyPanX}
         storyPanY={frameOptions.storyPanY}
+        storySlotPans={frameOptions.storySlotPans}
         onStoryPanChange={handleStoryPanChange}
         filterCode={activeFilter.code}
         filterName={activeFilter.name}
@@ -796,19 +915,21 @@ export function App() {
         onRetryCamera={() => setCameraRetryKey((k) => k + 1)}
         onFlipCamera={handleFlipCamera}
         facingMode={facingMode}
-        useTimer={useTimer}
-        onToggleTimer={() => {
+        timerSeconds={timerSeconds}
+        onCycleTimer={() => {
           soundEngine.playTick();
-          setUseTimer((t) => !t);
+          setTimerSeconds((prev) => (prev === 3 ? 5 : 3));
         }}
         countdown={countdown}
         burstIndex={burstIndex}
+        retakeSlotIndex={retakeSlotIndex}
         showFlash={showFlash}
         onShutter={handleShutter}
         toastMessage={toastMessage}
         slotCount={sources.length}
         activeSlotIndex={activeSlotIndex}
         onRequestSlotReplace={setActiveSlotIndex}
+        onRetakeSlot={handleRetakeSlot}
       />
 
       <ControlDeck
@@ -828,6 +949,11 @@ export function App() {
         isFavorite={isFavorite}
         onToggleFavorite={handleToggleFavorite}
         onClearRecent={handleClearRecent}
+      />
+      <PrintEjectModal
+        artifact={ejectArtifact}
+        onDownload={handleDownloadArtifact}
+        onClose={handleCloseEject}
       />
       <Analytics />
     </div>

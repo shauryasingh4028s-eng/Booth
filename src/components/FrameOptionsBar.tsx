@@ -1,10 +1,11 @@
-import { Calendar, Grid } from 'lucide-react';
+import { Calendar, Grid, Sparkles } from 'lucide-react';
 import { FOUR_CUT_COLORS, STORY_MATTE_COLORS } from '../frames/registry';
 import type {
   BoothFrameId,
   DateStampMode,
   FourCutColorId,
   FrameOptions,
+  LeakMode,
   StoryFitMode,
   StoryMatteColorId,
 } from '../frames/types';
@@ -17,7 +18,13 @@ interface FrameOptionsBarProps {
 }
 
 const FOUR_CUT_ORDER: FourCutColorId[] = ['white', 'black', 'cream', 'silver'];
-const STORY_FIT_ORDER: StoryFitMode[] = ['fill', 'blur', 'matte'];
+const STORY_FIT_OPTIONS: Array<{ id: StoryFitMode; label: string }> = [
+  { id: 'fill', label: 'FILL' },
+  { id: 'blur', label: 'BLUR' },
+  { id: 'matte', label: 'MATTE' },
+  { id: 'hero-bw', label: 'HERO + B&W' },
+  { id: 'contact', label: 'CONTACT' },
+];
 const STORY_MATTE_ORDER: StoryMatteColorId[] = ['obsidian', 'cream', 'white'];
 
 export function FrameOptionsBar({
@@ -31,17 +38,32 @@ export function FrameOptionsBar({
   const showFourCut = frameId === '4-cut';
 
   const cycleStamp = () => {
-    const order: DateStampMode[] = ['off', 'today', '98'];
+    const order: DateStampMode[] = ['off', 'today', '98', 'meta'];
     const next = order[(order.indexOf(options.dateStampMode) + 1) % order.length];
     onChangeOptions({ dateStampMode: next });
   };
 
+  const cycleLeak = () => {
+    const order: LeakMode[] = ['off', 'amber', 'dust'];
+    const next = order[(order.indexOf(options.leakMode) + 1) % order.length];
+    onChangeOptions({ leakMode: next });
+  };
+
   const stampLabel =
     options.dateStampMode === 'today'
-      ? "TODAY"
+      ? 'TODAY'
       : options.dateStampMode === '98'
         ? "'98"
-        : 'STAMP';
+        : options.dateStampMode === 'meta'
+          ? 'META'
+          : 'STAMP';
+
+  const leakLabel =
+    options.leakMode === 'amber'
+      ? 'AMBER'
+      : options.leakMode === 'dust'
+        ? 'DUST'
+        : 'LEAK';
 
   return (
     <div className="flex items-center gap-2.5 flex-nowrap">
@@ -49,26 +71,26 @@ export function FrameOptionsBar({
       {showStory && (
         <div className="flex items-center gap-2">
           <div className="flex items-center bg-[#0B0B0C] border border-white/[0.08] rounded-[3px] p-0.5">
-            {STORY_FIT_ORDER.map((fit) => {
-              const active = options.storyFit === fit;
+            {STORY_FIT_OPTIONS.map((fit) => {
+              const active = options.storyFit === fit.id;
               return (
                 <button
-                  key={fit}
+                  key={fit.id}
                   type="button"
-                  onClick={() => onChangeOptions({ storyFit: fit })}
-                  className={`px-2 py-0.5 text-[9px] font-mono tracking-[0.1em] uppercase rounded-[2px] transition-colors cursor-pointer ${
+                  onClick={() => onChangeOptions({ storyFit: fit.id })}
+                  className={`px-2 py-0.5 text-[9px] font-mono tracking-[0.1em] uppercase rounded-[2px] transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[#F2F1ED] text-[#0B0B0C]'
                       : 'text-[#7A7A82] hover:text-[#F2F1ED]'
                   }`}
                 >
-                  {fit}
+                  {fit.label}
                 </button>
               );
             })}
           </div>
 
-          {options.storyFit === 'matte' && (
+          {(options.storyFit === 'matte' || options.storyFit === 'hero-bw') && (
             <div className="flex items-center gap-1.5">
               {STORY_MATTE_ORDER.map((cid) => {
                 const info = STORY_MATTE_COLORS[cid];
@@ -170,12 +192,12 @@ export function FrameOptionsBar({
         </button>
       )}
 
-      {/* Universal 90s LCD Date Stamp toggle (cycles OFF -> TODAY -> '98) */}
+      {/* Universal 90s LCD Date Stamp / META telemetry toggle */}
       <button
         type="button"
         onClick={cycleStamp}
-        title="Cycle 90s LCD date stamp (OFF / TODAY / '98)"
-        aria-label={`90s LCD date stamp: ${options.dateStampMode}`}
+        title="Cycle stamp (OFF / TODAY / '98 / META)"
+        aria-label={`Stamp mode: ${options.dateStampMode}`}
         className={`h-6 px-2 flex items-center gap-1 rounded-[3px] border text-[9px] font-mono tracking-[0.12em] uppercase transition-colors cursor-pointer shrink-0 ${
           options.dateStampMode !== 'off'
             ? 'border-[#FF4D00] text-[#F2F1ED] bg-[#FF4D00]/12'
@@ -188,6 +210,26 @@ export function FrameOptionsBar({
           className={options.dateStampMode !== 'off' ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
         />
         <span>{stampLabel}</span>
+      </button>
+
+      {/* Procedural analog light-leak & archival dust toggle */}
+      <button
+        type="button"
+        onClick={cycleLeak}
+        title="Cycle film leak (OFF / AMBER / DUST)"
+        aria-label={`Film leak mode: ${options.leakMode}`}
+        className={`h-6 px-2 flex items-center gap-1 rounded-[3px] border text-[9px] font-mono tracking-[0.12em] uppercase transition-colors cursor-pointer shrink-0 ${
+          options.leakMode !== 'off'
+            ? 'border-[#FF4D00] text-[#F2F1ED] bg-[#FF4D00]/12'
+            : 'border-white/[0.08] text-[#7A7A82] hover:text-[#F2F1ED]'
+        }`}
+      >
+        <Sparkles
+          size={11}
+          strokeWidth={1.5}
+          className={options.leakMode !== 'off' ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
+        />
+        <span>{leakLabel}</span>
       </button>
     </div>
   );

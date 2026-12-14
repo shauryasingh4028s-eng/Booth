@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
-import { Upload, Eye, Timer, Camera, RefreshCw, SwitchCamera } from 'lucide-react';
-import type { BoothFrameId, StoryFitMode } from '../frames/types';
+import { Upload, Eye, Timer, Camera, RefreshCw, SwitchCamera, RotateCcw } from 'lucide-react';
+import type { BoothFrameId, StoryFitMode, StoryPanPoint } from '../frames/types';
 import type { SourceMode } from './TopBar';
 
 interface ViewfinderProps {
@@ -12,7 +12,8 @@ interface ViewfinderProps {
   showStoryGuide: boolean;
   storyPanX: number;
   storyPanY: number;
-  onStoryPanChange: (panX: number, panY: number) => void;
+  storySlotPans: [StoryPanPoint, StoryPanPoint, StoryPanPoint];
+  onStoryPanChange: (panX: number, panY: number, slotIndex?: number) => void;
   filterCode: string;
   filterName: string;
   previewCanvasRef: React.RefObject<HTMLCanvasElement | null>;
@@ -29,17 +30,19 @@ interface ViewfinderProps {
   onRetryCamera: () => void;
   onFlipCamera: () => void;
   facingMode: 'user' | 'environment';
-  useTimer: boolean;
-  onToggleTimer: () => void;
+  timerSeconds: 3 | 5;
+  onCycleTimer: () => void;
   countdown: number | null;
   burstIndex: number | null;
+  retakeSlotIndex: number | null;
   showFlash: boolean;
   onShutter: () => void;
   toastMessage: string | null;
-  // 4-Cut slots
+  // 4-Cut & multi-story slots
   slotCount: number;
   activeSlotIndex: number | null;
   onRequestSlotReplace: (slotIdx: number) => void;
+  onRetakeSlot: (slotIdx: number) => void;
 }
 
 export function Viewfinder({
@@ -51,6 +54,7 @@ export function Viewfinder({
   showStoryGuide,
   storyPanX,
   storyPanY,
+  storySlotPans,
   onStoryPanChange,
   filterCode,
   filterName,
@@ -67,22 +71,25 @@ export function Viewfinder({
   onRetryCamera,
   onFlipCamera,
   facingMode,
-  useTimer,
-  onToggleTimer,
+  timerSeconds,
+  onCycleTimer,
   countdown,
   burstIndex,
+  retakeSlotIndex,
   showFlash,
   onShutter,
   toastMessage,
   slotCount,
   activeSlotIndex,
   onRequestSlotReplace,
+  onRetakeSlot,
 }: ViewfinderProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const slotInputRef = useRef<HTMLInputElement | null>(null);
   const pendingSlotRef = useRef<number | undefined>(undefined);
   const panStateRef = useRef<{
     active: boolean;
+    slotIndex?: number;
     startX: number;
     startY: number;
     basePanX: number;
@@ -93,8 +100,16 @@ export function Viewfinder({
 
   const [sampleLoading, setSampleLoading] = useState(false);
 
+  const isMultiStory =
+    frameId === 'story' && (storyFit === 'hero-bw' || storyFit === 'contact');
+
   const canPanStory =
-    sourceMode === 'upload' && hasPhoto && frameId === 'story' && storyFit === 'fill';
+    sourceMode === 'upload' &&
+    hasPhoto &&
+    frameId === 'story' &&
+    (storyFit === 'fill' || storyFit === 'hero-bw' || storyFit === 'contact');
+
+  const burstTotal = frameId === '4-cut' ? 4 : isMultiStory && storyFit === 'contact' ? 3 : 4;
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -123,12 +138,33 @@ export function Viewfinder({
   const handlePanPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!canPanStory) return;
     const rect = e.currentTarget.getBoundingClientRect();
+    let slotIndex: number | undefined;
+    let basePanX = storyPanX;
+    let basePanY = storyPanY;
+
+    if (storyFit === 'hero-bw' || storyFit === 'contact') {
+      const rx = (e.clientX - rect.left) / Math.max(1, rect.width);
+      const ry = (e.clientY - rect.top) / Math.max(1, rect.height);
+      if (storyFit === 'hero-bw') {
+        if (ry < 0.63) {
+          slotIndex = 0;
+        } else {
+          slotIndex = rx < 0.5 ? 1 : 2;
+        }
+      } else {
+        slotIndex = ry < 0.35 ? 0 : ry < 0.66 ? 1 : 2;
+      }
+      basePanX = storySlotPans[slotIndex].x;
+      basePanY = storySlotPans[slotIndex].y;
+    }
+
     panStateRef.current = {
       active: true,
+      slotIndex,
       startX: e.clientX,
       startY: e.clientY,
-      basePanX: storyPanX,
-      basePanY: storyPanY,
+      basePanX,
+      basePanY,
       rectW: Math.max(1, rect.width),
       rectH: Math.max(1, rect.height),
     };
@@ -142,7 +178,7 @@ export function Viewfinder({
     const dy = (e.clientY - s.startY) / (s.rectH * 0.45);
     const nextX = Math.max(-1, Math.min(1, s.basePanX + dx));
     const nextY = Math.max(-1, Math.min(1, s.basePanY + dy));
-    onStoryPanChange(nextX, nextY);
+    onStoryPanChange(nextX, nextY, s.slotIndex);
   };
 
   const handlePanPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -233,9 +269,15 @@ export function Viewfinder({
               </div>
             )}
 
-            {sourceMode === 'camera' && burstIndex !== null && (
+            {sourceMode === 'camera' && retakeSlotIndex !== null && (
               <div className="pointer-events-none absolute top-2 right-3 px-2 py-0.5 rounded-[3px] bg-[#FF4D00] text-[#0B0B0C] text-[10px] font-mono font-semibold tracking-[0.12em] z-10">
-                SHOT {burstIndex + 1} / 4
+                RETAKE S{retakeSlotIndex + 1}
+              </div>
+            )}
+
+            {sourceMode === 'camera' && burstIndex !== null && retakeSlotIndex === null && (
+              <div className="pointer-events-none absolute top-2 right-3 px-2 py-0.5 rounded-[3px] bg-[#FF4D00] text-[#0B0B0C] text-[10px] font-mono font-semibold tracking-[0.12em] z-10">
+                SHOT {burstIndex + 1} / {burstTotal}
               </div>
             )}
           </>
@@ -370,34 +412,51 @@ export function Viewfinder({
           </div>
         )}
 
-        {/* Bottom-Left: 4-Cut Slot Replace Pills (Upload mode) */}
-        {sourceMode === 'upload' && hasPhoto && frameId === '4-cut' && (
-          <div className="absolute bottom-2.5 left-3 flex items-center gap-1.5 z-10">
-            {[0, 1, 2, 3].map((idx) => {
+        {/* Bottom-Left: Multi-Slot Replace + Single-Slot RETAKE Pills */}
+        {sourceMode === 'upload' && hasPhoto && (frameId === '4-cut' || isMultiStory) && (
+          <div className="absolute bottom-2.5 left-3 flex items-center gap-1.5 z-10 flex-wrap max-w-[68%]">
+            {(frameId === '4-cut' ? [0, 1, 2, 3] : [0, 1, 2]).map((idx) => {
               const filled = idx < slotCount;
+              const canRetake =
+                filled && (frameId === '4-cut' || storyFit === 'contact');
               return (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => triggerSlotUpload(idx)}
-                  className={`h-7 md:h-6 px-2.5 md:px-2 rounded-[3px] border text-[9px] font-mono tracking-[0.1em] uppercase transition-colors cursor-pointer ${
-                    activeSlotIndex === idx
-                      ? 'border-[#FF4D00] bg-[#FF4D00]/20 text-[#F2F1ED]'
-                      : filled
-                        ? 'border-white/[0.18] bg-[#141416]/85 text-[#F2F1ED] hover:border-[#FF4D00]'
-                        : 'border-white/[0.1] bg-[#141416]/60 text-[#7A7A82] hover:border-white/[0.25]'
-                  }`}
-                  title={`Replace slot ${idx + 1}`}
-                >
-                  S{idx + 1}
-                </button>
+                <div key={idx} className="group/slot relative flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => triggerSlotUpload(idx)}
+                    className={`h-7 md:h-6 px-2.5 md:px-2 border text-[9px] font-mono tracking-[0.1em] uppercase transition-colors cursor-pointer ${
+                      canRetake ? 'rounded-l-[3px] border-r-0' : 'rounded-[3px]'
+                    } ${
+                      activeSlotIndex === idx
+                        ? 'border-[#FF4D00] bg-[#FF4D00]/20 text-[#F2F1ED]'
+                        : filled
+                          ? 'border-white/[0.18] bg-[#141416]/85 text-[#F2F1ED] hover:border-[#FF4D00]'
+                          : 'border-white/[0.1] bg-[#141416]/60 text-[#7A7A82] hover:border-white/[0.25]'
+                    }`}
+                    title={`Replace slot ${idx + 1}`}
+                  >
+                    S{idx + 1}
+                  </button>
+                  {canRetake && (
+                    <button
+                      type="button"
+                      onClick={() => onRetakeSlot(idx)}
+                      title={`Retake slot ${idx + 1} with camera`}
+                      aria-label={`Retake slot ${idx + 1}`}
+                      className="h-7 md:h-6 px-1.5 flex items-center gap-1 rounded-r-[3px] border border-white/[0.18] bg-[#141416]/90 text-[9px] font-mono tracking-[0.08em] uppercase text-[#7A7A82] hover:text-[#FF4D00] hover:border-[#FF4D00] transition-colors cursor-pointer"
+                    >
+                      <RotateCcw size={11} strokeWidth={1.5} />
+                      <span className="hidden sm:inline">RETAKE</span>
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
         )}
 
         {/* Upload mode replace photo shortcut */}
-        {sourceMode === 'upload' && hasPhoto && frameId !== '4-cut' && (
+        {sourceMode === 'upload' && hasPhoto && frameId !== '4-cut' && !isMultiStory && (
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
@@ -413,17 +472,13 @@ export function Viewfinder({
           <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-3 z-20">
             <button
               type="button"
-              onClick={onToggleTimer}
-              title="Toggle 3s countdown"
-              aria-label="Toggle 3 second timer"
-              className={`min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-[4px] border text-[10px] font-mono tracking-[0.1em] uppercase backdrop-blur-sm transition-colors cursor-pointer ${
-                useTimer
-                  ? 'border-[#FF4D00] bg-[#FF4D00]/20 text-[#FF4D00]'
-                  : 'border-white/[0.16] bg-[#141416]/85 text-[#7A7A82] hover:text-[#F2F1ED]'
-              }`}
+              onClick={onCycleTimer}
+              title={`Countdown timer: ${timerSeconds}s (click to toggle 3S / 5S)`}
+              aria-label={`Countdown timer ${timerSeconds} seconds`}
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-[4px] border border-[#FF4D00] bg-[#FF4D00]/20 text-[#FF4D00] text-[10px] font-mono tracking-[0.1em] uppercase backdrop-blur-sm transition-colors cursor-pointer"
             >
-              <Timer size={13} strokeWidth={1.5} />
-              <span>3S</span>
+              <Timer size={11} strokeWidth={1.5} />
+              <span>{timerSeconds}S</span>
             </button>
 
             <button

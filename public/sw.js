@@ -1,11 +1,13 @@
-const CACHE_NAME = 'booth-shell-v1';
+const CACHE_NAME = 'booth-v2';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
   '/favicon.svg',
+  '/favicon.svg?v=2',
   '/icon-192.png',
   '/icon-512.png',
+  '/sample-portrait.jpg',
 ];
 
 self.addEventListener('install', (event) => {

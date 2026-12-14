@@ -1,0 +1,477 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Download, PenTool, Trash2, Undo2 } from 'lucide-react';
+import { isTouchMobileDevice, type ExportArtifact } from '../engine/exportPipeline';
+import { soundEngine } from '../audio/soundEngine';
+
+interface InkPoint {
+  x: number; // normalized 0..1
+  y: number; // normalized 0..1
+}
+
+interface InkStroke {
+  color: string;
+  points: InkPoint[];
+}
+
+const INK_SWATCHES = [
+  { id: 'white', label: 'Grease White', color: '#F2F1ED' },
+  { id: 'orange', label: 'Signal Orange', color: '#FF4D00' },
+  { id: 'black', label: 'Sharpie Black', color: '#111111' },
+];
+
+function drawStrokesToContext(
+  ctx: CanvasRenderingContext2D,
+  strokes: InkStroke[],
+  width: number,
+  height: number
+): void {
+  const lineWidth = Math.max(2, width * 0.0045);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = lineWidth;
+
+  for (const stroke of strokes) {
+    const pts = stroke.points;
+    if (pts.length === 0) continue;
+
+    ctx.strokeStyle = stroke.color;
+    ctx.fillStyle = stroke.color;
+
+    if (pts.length === 1) {
+      ctx.beginPath();
+      ctx.arc(pts[0].x * width, pts[0].y * height, lineWidth * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x * width, pts[0].y * height);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = ((pts[i].x + pts[i + 1].x) * 0.5) * width;
+      const my = ((pts[i].y + pts[i + 1].y) * 0.5) * height;
+      ctx.quadraticCurveTo(pts[i].x * width, pts[i].y * height, mx, my);
+    }
+    const last = pts[pts.length - 1];
+    ctx.lineTo(last.x * width, last.y * height);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+interface PrintEjectModalProps {
+  artifact: ExportArtifact | null;
+  onDownload: (overrideArtifact?: ExportArtifact) => void;
+  onClose: () => void;
+}
+
+const MAX_TILT = 14;
+
+export function PrintEjectModal({ artifact, onDownload, onClose }: PrintEjectModalProps) {
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const targetRef = useRef({ rx: 0, ry: 0, gx: 50, gy: 50 });
+  const currentRef = useRef({ rx: 0, ry: 0, gx: 50, gy: 50 });
+  const drawingRef = useRef<InkStroke | null>(null);
+
+  const [inkMode, setInkMode] = useState(false);
+  const [inkColor, setInkColor] = useState(INK_SWATCHES[0].color);
+  const [strokes, setStrokes] = useState<InkStroke[]>([]);
+
+  // Reset ink state whenever a new print artifact is opened
+  useEffect(() => {
+    setInkMode(false);
+    setStrokes([]);
+    drawingRef.current = null;
+  }, [artifact?.objectUrl]);
+
+  // Close on Escape
+  useEffect(() => {
+    if (!artifact) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [artifact, onClose]);
+
+  // Redraw ink overlay canvas whenever strokes or image dimensions change
+  const redrawInkCanvas = useCallback(
+    (activeStroke?: InkStroke | null) => {
+      const canvas = inkCanvasRef.current;
+      const img = imgRef.current;
+      if (!canvas || !img) return;
+      const rect = img.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const cw = Math.max(1, Math.round(rect.width * dpr));
+      const ch = Math.max(1, Math.round(rect.height * dpr));
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.clearRect(0, 0, cw, ch);
+      const all = activeStroke ? [...strokes, activeStroke] : strokes;
+      drawStrokesToContext(ctx, all, cw, ch);
+    },
+    [strokes]
+  );
+
+  useEffect(() => {
+    if (!artifact) return;
+    redrawInkCanvas();
+    const onResize = () => redrawInkCanvas();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [artifact, strokes, redrawInkCanvas]);
+
+  // Smooth GPU-accelerated 3D tilt loop using direct CSS custom properties (zero re-renders)
+  useEffect(() => {
+    if (!artifact) return;
+
+    const applyVars = () => {
+      const el = cardRef.current;
+      if (el) {
+        const cur = currentRef.current;
+        const tgt = targetRef.current;
+        cur.rx += (tgt.rx - cur.rx) * 0.14;
+        cur.ry += (tgt.ry - cur.ry) * 0.14;
+        cur.gx += (tgt.gx - cur.gx) * 0.14;
+        cur.gy += (tgt.gy - cur.gy) * 0.14;
+        el.style.setProperty('--rx', `${cur.rx.toFixed(2)}deg`);
+        el.style.setProperty('--ry', `${cur.ry.toFixed(2)}deg`);
+        el.style.setProperty('--gx', `${cur.gx.toFixed(1)}%`);
+        el.style.setProperty('--gy', `${cur.gy.toFixed(1)}%`);
+      }
+      rafRef.current = requestAnimationFrame(applyVars);
+    };
+
+    rafRef.current = requestAnimationFrame(applyVars);
+
+    // Optional passive gyroscope tilt on mobile devices (paused while INK is active)
+    const onOrientation = (e: DeviceOrientationEvent) => {
+      if (inkMode) return;
+      if (e.gamma === null || e.beta === null) return;
+      const ry = Math.max(-MAX_TILT, Math.min(MAX_TILT, e.gamma * 0.45));
+      const rx = Math.max(-MAX_TILT, Math.min(MAX_TILT, (e.beta - 45) * -0.35));
+      targetRef.current = {
+        rx,
+        ry,
+        gx: 50 + (ry / MAX_TILT) * 35,
+        gy: 50 - (rx / MAX_TILT) * 35,
+      };
+    };
+
+    if (typeof window !== 'undefined' && 'DeviceOrientationEvent' in window) {
+      window.addEventListener('deviceorientation', onOrientation);
+    }
+
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (typeof window !== 'undefined' && 'DeviceOrientationEvent' in window) {
+        window.removeEventListener('deviceorientation', onOrientation);
+      }
+    };
+  }, [artifact, inkMode]);
+
+  // Ease card flat immediately when entering INK mode
+  useEffect(() => {
+    if (inkMode) {
+      targetRef.current = { rx: 0, ry: 0, gx: 50, gy: 50 };
+    }
+  }, [inkMode]);
+
+  if (!artifact) return null;
+
+  const isMobile = isTouchMobileDevice();
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (inkMode) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    const nx = (e.clientX - rect.left) / rect.width;
+    const ny = (e.clientY - rect.top) / rect.height;
+    targetRef.current = {
+      rx: (0.5 - ny) * MAX_TILT * 2,
+      ry: (nx - 0.5) * MAX_TILT * 2,
+      gx: nx * 100,
+      gy: ny * 100,
+    };
+  };
+
+  const handleStagePointerLeave = () => {
+    if (inkMode) return;
+    targetRef.current = { rx: 0, ry: 0, gx: 50, gy: 50 };
+  };
+
+  // Freehand marker handlers on normalized 0..1 coordinates
+  const getNormalizedPoint = (e: React.PointerEvent<HTMLCanvasElement>): InkPoint => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width))),
+      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height))),
+    };
+  };
+
+  const handleInkDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!inkMode) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const stroke: InkStroke = { color: inkColor, points: [getNormalizedPoint(e)] };
+    drawingRef.current = stroke;
+    redrawInkCanvas(stroke);
+  };
+
+  const handleInkMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const stroke = drawingRef.current;
+    if (!inkMode || !stroke) return;
+    e.stopPropagation();
+    stroke.points.push(getNormalizedPoint(e));
+    redrawInkCanvas(stroke);
+  };
+
+  const handleInkUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const stroke = drawingRef.current;
+    if (!stroke) return;
+    e.stopPropagation();
+    drawingRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    setStrokes((prev) => [...prev, stroke]);
+  };
+
+  const handleDownloadClick = async () => {
+    if (strokes.length === 0) {
+      onDownload();
+      return;
+    }
+
+    // Composite normalized strokes at full resolution onto the exported PNG
+    const img = new Image();
+    img.src = artifact.objectUrl;
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Failed to load print for ink composite'));
+    });
+
+    const out = document.createElement('canvas');
+    out.width = artifact.width;
+    out.height = artifact.height;
+    const ctx = out.getContext('2d');
+    if (!ctx) {
+      onDownload();
+      return;
+    }
+    ctx.drawImage(img, 0, 0, out.width, out.height);
+    drawStrokesToContext(ctx, strokes, out.width, out.height);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      out.toBlob((b) => resolve(b), 'image/png')
+    );
+    if (!blob) {
+      onDownload();
+      return;
+    }
+
+    const composited: ExportArtifact = {
+      ...artifact,
+      blob,
+      objectUrl: artifact.objectUrl,
+    };
+    onDownload(composited);
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Developed print preview"
+      onClick={onClose}
+      className="fixed inset-0 bg-[#0B0B0C]/90 backdrop-blur-md z-50 flex flex-col items-center justify-between py-5 px-4 select-none overflow-hidden"
+    >
+      {/* Top minimal spec readout */}
+      <div className="pointer-events-none text-[10px] font-mono tracking-[0.14em] uppercase text-[#7A7A82]">
+        {inkMode ? 'INK MODE // DRAW ON PRINT' : `PRINT READY // ${artifact.width} × ${artifact.height}`}
+      </div>
+
+      {/* Center 3D Ejected Print Stage */}
+      <div
+        className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden py-3"
+        style={{ perspective: '1100px' }}
+        onClick={(e) => e.stopPropagation()}
+        onPointerMove={handleStagePointerMove}
+        onPointerLeave={handleStagePointerLeave}
+      >
+        <div className="animate-print-eject max-h-full max-w-full flex items-center justify-center">
+          <div
+            ref={cardRef}
+            className="relative max-h-[62dvh] max-w-[86vw] sm:max-w-[70vw] rounded-[2px] overflow-hidden will-change-transform"
+            style={{
+              transform: 'rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg))',
+              transformStyle: 'preserve-3d',
+              boxShadow: '0 28px 60px rgba(0,0,0,0.75)',
+            }}
+          >
+            <img
+              ref={imgRef}
+              src={artifact.objectUrl}
+              alt="Developed Booth print"
+              draggable={false}
+              onLoad={() => redrawInkCanvas()}
+              className="block max-h-[62dvh] max-w-[86vw] sm:max-w-[70vw] w-auto h-auto object-contain"
+            />
+
+            {/* Resolution-independent freehand INK canvas overlay */}
+            <canvas
+              ref={inkCanvasRef}
+              onPointerDown={handleInkDown}
+              onPointerMove={handleInkMove}
+              onPointerUp={handleInkUp}
+              onPointerCancel={handleInkUp}
+              className={`absolute inset-0 w-full h-full ${
+                inkMode ? 'cursor-crosshair touch-none pointer-events-auto' : 'pointer-events-none'
+              }`}
+            />
+
+            {/* Dynamic specular paper sheen tracking tilt (subtle & hidden during drawing) */}
+            {!inkMode && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 mix-blend-screen"
+                style={{
+                  background:
+                    'radial-gradient(circle at var(--gx, 50%) var(--gy, 50%), rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.06) 36%, rgba(255,255,255,0) 70%)',
+                  opacity: 0.65,
+                }}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Pen Bar (when INK ON) + Minimal Action Bar + Console Printer Slot */}
+      <div
+        className="flex flex-col items-center gap-3 shrink-0"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {inkMode && (
+          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-[#141416] border border-white/[0.12]">
+            <div className="flex items-center gap-2">
+              {INK_SWATCHES.map((swatch) => {
+                const active = inkColor === swatch.color;
+                return (
+                  <button
+                    key={swatch.id}
+                    type="button"
+                    title={swatch.label}
+                    aria-label={swatch.label}
+                    onClick={() => {
+                      soundEngine.playTick();
+                      setInkColor(swatch.color);
+                    }}
+                    className={`w-[18px] h-[18px] rounded-full border transition-transform cursor-pointer ${
+                      active
+                        ? 'scale-110 ring-2 ring-[#FF4D00] ring-offset-1 ring-offset-[#141416] border-white/40'
+                        : 'border-white/25 hover:scale-105'
+                    }`}
+                    style={{ backgroundColor: swatch.color }}
+                  />
+                );
+              })}
+            </div>
+
+            <span className="w-px h-3.5 bg-white/12" aria-hidden="true" />
+
+            <button
+              type="button"
+              disabled={strokes.length === 0}
+              onClick={() => {
+                soundEngine.playTick();
+                setStrokes((prev) => prev.slice(0, -1));
+              }}
+              aria-label="Undo last stroke"
+              className={`flex items-center gap-1 text-[9px] font-mono tracking-[0.12em] uppercase transition-colors cursor-pointer ${
+                strokes.length > 0
+                  ? 'text-[#F2F1ED] hover:text-[#FF4D00]'
+                  : 'text-[#7A7A82]/40 cursor-not-allowed'
+              }`}
+            >
+              <Undo2 size={12} strokeWidth={1.5} />
+              <span>UNDO</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={strokes.length === 0}
+              onClick={() => {
+                soundEngine.playTick();
+                setStrokes([]);
+              }}
+              aria-label="Clear all strokes"
+              className={`flex items-center gap-1 text-[9px] font-mono tracking-[0.12em] uppercase transition-colors cursor-pointer ${
+                strokes.length > 0
+                  ? 'text-[#F2F1ED] hover:text-[#FF4D00]'
+                  : 'text-[#7A7A82]/40 cursor-not-allowed'
+              }`}
+            >
+              <Trash2 size={12} strokeWidth={1.5} />
+              <span>CLEAR</span>
+            </button>
+          </div>
+        )}
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playTick();
+              setInkMode((prev) => !prev);
+            }}
+            className={`h-9 px-3.5 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.14em] uppercase transition-colors cursor-pointer ${
+              inkMode
+                ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED] hover:border-white/[0.28]'
+            }`}
+          >
+            <PenTool
+              size={12}
+              strokeWidth={1.5}
+              className={inkMode ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
+            />
+            <span>INK</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadClick}
+            className="h-9 px-4 flex items-center gap-1.5 rounded-[4px] bg-[#FF4D00] text-[#0B0B0C] text-[10px] font-mono font-semibold tracking-[0.14em] uppercase hover:bg-[#F2F1ED] transition-colors cursor-pointer"
+          >
+            <Download size={12} strokeWidth={1.75} />
+            <span>{isMobile ? 'SAVE / SHARE' : 'DOWNLOAD'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-9 px-4 rounded-[4px] bg-[#141416] border border-white/[0.12] text-[#F2F1ED] text-[10px] font-mono tracking-[0.14em] uppercase hover:border-white/[0.28] transition-colors cursor-pointer"
+          >
+            DONE
+          </button>
+        </div>
+
+        {/* Minimal console printer slot + LED */}
+        <div className="flex items-center gap-2.5" aria-hidden="true">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00] led-pulse" />
+          <div className="w-72 max-w-[70vw] h-2.5 rounded-full bg-black border border-white/15 shadow-inner" />
+          <span className="w-1.5 h-1.5 rounded-full bg-white/15" />
+        </div>
+      </div>
+    </div>
+  );
+}

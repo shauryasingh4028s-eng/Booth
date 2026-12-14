@@ -1,5 +1,5 @@
 import type { CanvasPostMode, UserControls } from '../filters/types';
-import type { DateStampMode } from '../frames/types';
+import type { DateStampMode, LeakMode } from '../frames/types';
 
 function formatVhsDate(): string {
   const now = new Date();
@@ -49,10 +49,123 @@ function drawLcdDateStamp(
   ctx.restore();
 }
 
+// Deterministic PRNG (Mulberry32) so preview & full-res export are 100% pixel-identical
+function mulberry32(seed: number): () => number {
+  let t = seed >>> 0;
+  return () => {
+    t += 0x6d2b79f5;
+    let r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function drawAnalogLeak(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  leakMode: LeakMode,
+  seed: number
+): void {
+  if (leakMode === 'off') return;
+  const rand = mulberry32(1337 + seed * 97);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+
+  if (leakMode === 'amber') {
+    const fromRight = rand() > 0.35;
+    const edgeX = fromRight ? w : 0;
+    const spreadW = w * (0.28 + rand() * 0.16);
+
+    // Primary vertical chemical light burn
+    const grad = ctx.createLinearGradient(
+      edgeX,
+      0,
+      fromRight ? edgeX - spreadW : spreadW,
+      0
+    );
+    grad.addColorStop(0, 'rgba(255, 62, 14, 0.58)');
+    grad.addColorStop(0.28, 'rgba(255, 118, 28, 0.34)');
+    grad.addColorStop(0.62, 'rgba(255, 168, 52, 0.12)');
+    grad.addColorStop(1, 'rgba(255, 120, 20, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Secondary soft warm bloom hotspot
+    const hotX = fromRight ? w * (0.86 + rand() * 0.12) : w * (0.04 + rand() * 0.12);
+    const hotY = h * (0.22 + rand() * 0.56);
+    const hotR = Math.max(w, h) * 0.42;
+    const rad = ctx.createRadialGradient(hotX, hotY, 0, hotX, hotY, hotR);
+    rad.addColorStop(0, 'rgba(255, 174, 72, 0.38)');
+    rad.addColorStop(0.45, 'rgba(255, 76, 18, 0.18)');
+    rad.addColorStop(1, 'rgba(255, 50, 0, 0)');
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, w, h);
+  } else if (leakMode === 'dust') {
+    // Subtle deterministic micro film-dust specks
+    const speckCount = Math.min(180, Math.max(48, Math.round((w * h) / 22000)));
+    for (let i = 0; i < speckCount; i++) {
+      const x = rand() * w;
+      const y = rand() * h;
+      const r = Math.max(0.6, (0.4 + rand() * 1.45) * (w / 1000));
+      const a = 0.09 + rand() * 0.24;
+      ctx.fillStyle = `rgba(244, 240, 232, ${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Faint vertical emulsion hairlines
+    const lineCount = 3 + Math.floor(rand() * 3);
+    for (let i = 0; i < lineCount; i++) {
+      const lx = w * (0.08 + rand() * 0.84);
+      const yStart = h * (rand() * 0.25);
+      const yEnd = yStart + h * (0.35 + rand() * 0.55);
+      const lw = Math.max(0.6, (0.7 + rand() * 0.7) * (w / 1200));
+      ctx.strokeStyle = `rgba(242, 238, 228, ${(0.07 + rand() * 0.1).toFixed(3)})`;
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.moveTo(lx, yStart);
+      ctx.lineTo(lx + (rand() - 0.5) * (w * 0.004), yEnd);
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawMetaTelemetry(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  filterName?: string
+): void {
+  ctx.save();
+  const fontSize = Math.max(9, Math.round(w * 0.022));
+  const padX = Math.round(w * 0.035);
+  const padY = Math.round(h * 0.035);
+  ctx.font = `500 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
+  ctx.fillStyle = 'rgba(242, 241, 237, 0.78)';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  ctx.shadowBlur = Math.max(3, Math.round(fontSize * 0.28));
+  ctx.textBaseline = 'bottom';
+
+  ctx.textAlign = 'left';
+  ctx.fillText('BOOTH 35MM', padX, h - padY);
+
+  const label = filterName && filterName.length <= 10
+    ? `${filterName.toUpperCase()} \u00B7 ISO 800 \u00B7 1/125`
+    : 'ISO 800 \u00B7 f/2.8 \u00B7 1/125';
+  ctx.textAlign = 'right';
+  ctx.fillText(label, w - padX, h - padY);
+  ctx.restore();
+}
+
 /**
  * Applies optional 2D Canvas post-processing passes (Floyd-Steinberg dithering,
  * ASCII Terminal reconstruction, VHS Camcorder overlay, Disposable orange date stamp,
- * and universal toggleable 90s LCD date stamp).
+ * universal LEAK amber/dust overlay, and toggleable 90s LCD / META telemetry stamp).
  * Guarantees 100% pixel-identical output between live preview and full-res export.
  */
 export function applyCanvasPostProcess(
@@ -61,7 +174,10 @@ export function applyCanvasPostProcess(
   mode: CanvasPostMode | undefined,
   controls: UserControls,
   showDateStamp = true,
-  dateStampMode: DateStampMode = 'off'
+  dateStampMode: DateStampMode = 'off',
+  leakMode: LeakMode = 'off',
+  slotSeed = 0,
+  filterName?: string
 ): void {
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
@@ -228,8 +344,15 @@ export function applyCanvasPostProcess(
 
   renderPost();
 
-  // Universal toggleable 90s LCD date stamp (burned before outer Booth frames)
-  if (dateStampMode !== 'off') {
+  // Procedural analog light leak / dust overlay (burned before outer Booth frames)
+  if (leakMode !== 'off') {
+    drawAnalogLeak(ctx, w, h, leakMode, slotSeed);
+  }
+
+  // Universal toggleable 90s LCD date stamp or editorial META telemetry
+  if (dateStampMode === 'meta') {
+    drawMetaTelemetry(ctx, w, h, filterName);
+  } else if (dateStampMode !== 'off') {
     drawLcdDateStamp(ctx, w, h, formatStampDate(dateStampMode), 0.95);
   }
 }

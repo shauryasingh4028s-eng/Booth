@@ -1,6 +1,5 @@
-// High-resolution CORS-safe sample portrait (with clean studio fallback)
-const SAMPLE_PORTRAIT_URL =
-  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=1400&q=90';
+// Bundled local high-resolution sample portrait (zero CORS, instant offline PWA)
+export const SAMPLE_PORTRAIT_URL = '/sample-portrait.jpg';
 
 export interface LoadedSource {
   element: HTMLImageElement | HTMLCanvasElement;
@@ -99,7 +98,7 @@ function createProceduralFallback(): LoadedSource {
 
 export async function loadSamplePhoto(): Promise<LoadedSource> {
   try {
-    return await loadImageFromUrl(SAMPLE_PORTRAIT_URL, true);
+    return await loadImageFromUrl(SAMPLE_PORTRAIT_URL, false);
   } catch {
     return createProceduralFallback();
   }

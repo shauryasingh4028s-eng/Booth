@@ -1,6 +1,136 @@
-import { Volume2, VolumeX, Shuffle, Download } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Volume2, VolumeX, Shuffle, Download, X } from 'lucide-react';
 import { BOOTH_FRAMES } from '../frames/registry';
 import type { BoothFrameId } from '../frames/types';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+function isStandaloneMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  const displayStandalone = window.matchMedia?.('(display-mode: standalone)').matches ?? false;
+  const iosStandalone = (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+  return displayStandalone || iosStandalone;
+}
+
+function isIosSafari(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator.userAgent;
+  const isIos = /iPhone|iPad|iPod/i.test(ua);
+  const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+  return isIos && isSafari;
+}
+
+function InstallButton() {
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [standalone, setStandalone] = useState<boolean>(() => isStandaloneMode());
+  const [iosAvailable] = useState<boolean>(() => isIosSafari());
+  const [showIosPopover, setShowIosPopover] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setDeferredPrompt(null);
+      setStandalone(true);
+      setShowIosPopover(false);
+    };
+    const mq = window.matchMedia?.('(display-mode: standalone)');
+    const onMqChange = (e: MediaQueryListEvent) => setStandalone(e.matches);
+
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    mq?.addEventListener?.('change', onMqChange);
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+      mq?.removeEventListener?.('change', onMqChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showIosPopover) return;
+    const onClickOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setShowIosPopover(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowIosPopover(false);
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onClickOutside);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [showIosPopover]);
+
+  if (standalone) return null;
+  if (!deferredPrompt && !iosAvailable) return null;
+
+  const handleClick = async () => {
+    if (deferredPrompt) {
+      await deferredPrompt.prompt();
+      try {
+        const choice = await deferredPrompt.userChoice;
+        if (choice.outcome === 'accepted') {
+          setDeferredPrompt(null);
+        }
+      } catch {
+        setDeferredPrompt(null);
+      }
+      return;
+    }
+    setShowIosPopover((prev) => !prev);
+  };
+
+  return (
+    <div ref={containerRef} className="relative shrink-0">
+      <button
+        type="button"
+        onClick={handleClick}
+        aria-label="Install BOOTH app"
+        className="h-8 px-2.5 flex items-center gap-1.5 rounded-[4px] bg-[#141416] border border-white/[0.08] text-[10px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#F2F1ED] hover:border-white/[0.18] transition-colors cursor-pointer"
+      >
+        <Download size={12} strokeWidth={1.5} />
+        <span className="hidden lg:inline">INSTALL</span>
+      </button>
+
+      {showIosPopover && (
+        <div
+          role="dialog"
+          aria-label="Install on iOS"
+          className="absolute right-0 top-10 w-60 p-3 rounded-[4px] bg-[#141416] border border-white/[0.12] shadow-[0_16px_40px_rgba(0,0,0,0.7)] z-50"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[9px] font-mono tracking-[0.14em] uppercase text-[#F2F1ED]">
+              ADD TO HOME SCREEN
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowIosPopover(false)}
+              aria-label="Dismiss install guide"
+              className="text-[#7A7A82] hover:text-[#F2F1ED] cursor-pointer"
+            >
+              <X size={12} strokeWidth={1.5} />
+            </button>
+          </div>
+          <ol className="space-y-1.5 text-[11px] font-mono text-[#7A7A82]">
+            <li>1. Tap the Share icon</li>
+            <li>2. Select &quot;Add to Home Screen&quot;</li>
+          </ol>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export type SourceMode = 'upload' | 'camera';
 
@@ -94,6 +224,7 @@ export function TopBar({
 
         {/* Right: Actions */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <InstallButton />
           <button
             type="button"
             onClick={onToggleSound}

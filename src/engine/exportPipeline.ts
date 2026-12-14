@@ -8,6 +8,15 @@ export interface RenderOptions {
   maxDimension: number;
   time?: number;
   bypassFilter?: boolean;
+  slotSeed?: number;
+}
+
+export interface ExportArtifact {
+  blob: Blob;
+  filename: string;
+  objectUrl: string;
+  width: number;
+  height: number;
 }
 
 /**
@@ -55,12 +64,15 @@ export function renderFilteredFrame(
     filter.params.postMode,
     controls,
     frameOptions.showDateStamp,
-    frameOptions.dateStampMode
+    frameOptions.dateStampMode,
+    frameOptions.leakMode,
+    options.slotSeed ?? 0,
+    filter.name
   );
   return out;
 }
 
-function isTouchMobileDevice(): boolean {
+export function isTouchMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
   const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
   const small = window.innerWidth < 1024;
@@ -80,24 +92,26 @@ function triggerDownload(blob: Blob, filename: string): void {
 
 /**
  * Full-resolution offscreen render (up to 3840px, or exact 1080x1920 for STORY)
- * with native mobile Share Sheet on touch devices and PNG download fallback.
+ * returning a PNG Blob + objectUrl for Print Ejection preview and download/share.
  */
-export async function exportBoothImage(
+export async function renderExportArtifact(
   sources: Array<{ element: HTMLImageElement | HTMLCanvasElement; width: number; height: number }>,
   filter: FilterDefinition,
   controls: UserControls,
   frameId: BoothFrameId,
   frameOptions: FrameOptions
-): Promise<void> {
-  if (sources.length === 0) return;
+): Promise<ExportArtifact | null> {
+  if (sources.length === 0) return null;
 
   const renderer = new BoothWebGLRenderer();
   let blob: Blob | null = null;
   let filename = '';
+  let width = 0;
+  let height = 0;
 
   try {
     const MAX_EXPORT_DIM = 3840;
-    const processedCanvases = sources.map((src) =>
+    const processedCanvases = sources.map((src, idx) =>
       renderFilteredFrame(
         renderer,
         src.element,
@@ -106,7 +120,7 @@ export async function exportBoothImage(
         filter,
         controls,
         frameOptions,
-        { maxDimension: MAX_EXPORT_DIM, time: 0.42 }
+        { maxDimension: MAX_EXPORT_DIM, time: 0.42, slotSeed: idx }
       )
     );
 
@@ -115,7 +129,9 @@ export async function exportBoothImage(
     if (!ctx) throw new Error('Could not acquire 2D export context');
 
     const frameDef = FRAMES_BY_ID[frameId];
-    frameDef.render(ctx, processedCanvases, frameOptions, MAX_EXPORT_DIM);
+    const dims = frameDef.render(ctx, processedCanvases, frameOptions, MAX_EXPORT_DIM);
+    width = dims.width;
+    height = dims.height;
 
     const timestamp = new Date()
       .toISOString()
@@ -130,9 +146,22 @@ export async function exportBoothImage(
     renderer.dispose();
   }
 
-  if (!blob) return;
+  if (!blob) return null;
+  return {
+    blob,
+    filename,
+    objectUrl: URL.createObjectURL(blob),
+    width,
+    height,
+  };
+}
 
-  // On touch/mobile devices, prefer native Share Sheet for direct Camera Roll / Story export
+/**
+ * Triggers native Share Sheet on mobile/touch devices (with download fallback)
+ * or direct PNG download on desktop.
+ */
+export async function downloadOrShareArtifact(artifact: ExportArtifact): Promise<void> {
+  const { blob, filename } = artifact;
   if (isTouchMobileDevice() && typeof navigator !== 'undefined' && typeof File !== 'undefined') {
     const pngFile = new File([blob], filename, { type: 'image/png' });
     const canShareFiles =
@@ -143,12 +172,10 @@ export async function exportBoothImage(
         return;
       } catch (err) {
         if ((err as DOMException)?.name === 'AbortError') {
-          return; // User cancelled share sheet
+          return;
         }
-        // Any other error falls through to standard download
       }
     }
   }
-
   triggerDownload(blob, filename);
 }
