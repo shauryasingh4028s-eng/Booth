@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX, Shuffle, Download, X } from 'lucide-react';
+import { Volume2, VolumeX, Shuffle, Download, X, Users } from 'lucide-react';
 import { BOOTH_FRAMES } from '../frames/registry';
 import type { BoothFrameId } from '../frames/types';
 
@@ -132,7 +132,7 @@ function InstallButton() {
   );
 }
 
-export type SourceMode = 'upload' | 'camera';
+export type SourceMode = 'upload' | 'camera' | 'duo';
 
 interface TopBarProps {
   sourceMode: SourceMode;
@@ -177,20 +177,21 @@ export function TopBar({
             role="group"
             aria-label="Input source"
           >
-            {(['upload', 'camera'] as SourceMode[]).map((mode) => {
+            {(['upload', 'camera', 'duo'] as SourceMode[]).map((mode) => {
               const active = sourceMode === mode;
               return (
                 <button
                   key={mode}
                   type="button"
                   onClick={() => onSourceModeChange(mode)}
-                  className={`px-2.5 py-1 text-[10px] font-mono font-medium tracking-[0.12em] uppercase rounded-[2px] transition-colors cursor-pointer ${
+                  className={`px-2 sm:px-2.5 py-1 flex items-center gap-1 text-[10px] font-mono font-medium tracking-[0.12em] uppercase rounded-[2px] transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#FF4D00] text-[#0B0B0C]'
                       : 'text-[#7A7A82] hover:text-[#F2F1ED]'
                   }`}
                 >
-                  {mode}
+                  {mode === 'duo' && <Users size={12} strokeWidth={1.5} />}
+                  <span>{mode}</span>
                 </button>
               );
             })}

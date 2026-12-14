@@ -1,0 +1,193 @@
+import type { FilterDefinition, UserControls } from '../filters/types';
+import type { FrameOptions } from './types';
+import type { DuoRow } from '../lib/useDuoSession';
+import { BoothWebGLRenderer } from '../engine/webglRenderer';
+import { renderFilteredFrame, type ExportArtifact } from '../engine/exportPipeline';
+
+export type DuoLayoutId = 'split-4-cut' | 'story-duo';
+
+function drawCoverCell(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLCanvasElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+): void {
+  const sw = img.width;
+  const sh = img.height;
+  if (sw === 0 || sh === 0) return;
+  const srcRatio = sw / sh;
+  const dstRatio = dw / dh;
+
+  let sx = 0;
+  let sy = 0;
+  let sWidth = sw;
+  let sHeight = sh;
+
+  if (srcRatio > dstRatio) {
+    sWidth = sh * dstRatio;
+    sx = (sw - sWidth) * 0.5;
+  } else {
+    sHeight = sw / dstRatio;
+    sy = (sh - sHeight) * 0.5;
+  }
+
+  ctx.drawImage(img, sx, sy, sWidth, sHeight, dx, dy, dw, dh);
+}
+
+function getTodayStamp(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}.${m}.${d}`;
+}
+
+export function renderDuoStripToCanvas(
+  renderer: BoothWebGLRenderer,
+  rows: DuoRow[],
+  layout: DuoLayoutId,
+  filter: FilterDefinition,
+  controls: UserControls,
+  frameOptions: FrameOptions,
+  targetCanvas: HTMLCanvasElement,
+  maxDimension: number
+): { width: number; height: number } {
+  const isStory = layout === 'story-duo';
+  const w = isStory ? (maxDimension >= 1920 ? 1080 : Math.round((maxDimension * 9) / 16)) : Math.min(1440, maxDimension);
+  const h = isStory ? (maxDimension >= 1920 ? 1920 : maxDimension) : Math.round(w * 1.92);
+
+  targetCanvas.width = w;
+  targetCanvas.height = h;
+  const ctx = targetCanvas.getContext('2d');
+  if (!ctx) return { width: w, height: h };
+
+  const scale = w / 1080;
+
+  // Matte darkroom backdrop
+  ctx.fillStyle = '#0B0B0C';
+  ctx.fillRect(0, 0, w, h);
+
+  const padX = Math.round((isStory ? 56 : 36) * scale);
+  const padTop = Math.round((isStory ? 110 : 40) * scale);
+  const footerH = Math.round((isStory ? 130 : 96) * scale);
+  const rowGap = Math.round((isStory ? 22 : 16) * scale);
+  const seamW = Math.max(2, Math.round(2 * scale));
+
+  const gridW = w - padX * 2;
+  const gridH = h - padTop - footerH;
+  const rowH = Math.floor((gridH - rowGap * 3) / 4);
+  const cellW = Math.floor((gridW - seamW) / 2);
+
+  // Header telemetry on STORY DUO
+  if (isStory) {
+    ctx.fillStyle = 'rgba(242, 241, 237, 0.72)';
+    ctx.font = `500 ${Math.max(10, Math.round(16 * scale))}px "JetBrains Mono", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('BOOTH DUO  //  SYNCED 4-CUT', w * 0.5, padTop * 0.5);
+  }
+
+  for (let i = 0; i < 4; i++) {
+    const ry = padTop + i * (rowH + rowGap);
+    const row = rows[i];
+
+    // Row dark backing
+    ctx.fillStyle = '#141416';
+    ctx.fillRect(padX, ry, gridW, rowH);
+
+    // Left cell (local)
+    if (row?.local) {
+      const processedL = renderFilteredFrame(
+        renderer,
+        row.local.canvas,
+        row.local.width,
+        row.local.height,
+        filter,
+        controls,
+        frameOptions,
+        { maxDimension: Math.min(1200, maxDimension), time: 0.42, slotSeed: i * 2 }
+      );
+      drawCoverCell(ctx, processedL, padX, ry, cellW, rowH);
+    }
+
+    // Right cell (remote partner)
+    const rx = padX + cellW + seamW;
+    if (row?.remote) {
+      const processedR = renderFilteredFrame(
+        renderer,
+        row.remote.canvas,
+        row.remote.width,
+        row.remote.height,
+        filter,
+        controls,
+        frameOptions,
+        { maxDimension: Math.min(1200, maxDimension), time: 0.42, slotSeed: i * 2 + 1 }
+      );
+      drawCoverCell(ctx, processedR, rx, ry, cellW, rowH);
+    }
+
+    // Razor-thin 2px darkroom center seam
+    ctx.fillStyle = '#0B0B0C';
+    ctx.fillRect(padX + cellW, ry, seamW, rowH);
+
+    // Subtle hairline frame border
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = Math.max(1, Math.round(scale));
+    ctx.strokeRect(padX, ry, gridW, rowH);
+  }
+
+  // Footer stamp
+  ctx.fillStyle = 'rgba(242, 241, 237, 0.72)';
+  ctx.font = `500 ${Math.max(10, Math.round((isStory ? 18 : 20) * scale))}px "JetBrains Mono", monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`BOOTH DUO  //  ${getTodayStamp()}`, w * 0.5, h - footerH * 0.48);
+
+  return { width: w, height: h };
+}
+
+export async function renderDuoExportArtifact(
+  rows: DuoRow[],
+  layout: DuoLayoutId,
+  filter: FilterDefinition,
+  controls: UserControls,
+  frameOptions: FrameOptions
+): Promise<ExportArtifact | null> {
+  const renderer = new BoothWebGLRenderer();
+  const outCanvas = document.createElement('canvas');
+  let dims = { width: 0, height: 0 };
+
+  try {
+    dims = renderDuoStripToCanvas(
+      renderer,
+      rows,
+      layout,
+      filter,
+      controls,
+      frameOptions,
+      outCanvas,
+      layout === 'story-duo' ? 1920 : 1440
+    );
+  } finally {
+    renderer.dispose();
+  }
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    outCanvas.toBlob((b) => resolve(b), 'image/png')
+  );
+  if (!blob) return null;
+
+  const timestamp = new Date()
+    .toISOString()
+    .replace(/[-:T]/g, '')
+    .slice(0, 14);
+  return {
+    blob,
+    filename: `booth-duo-${filter.id}-${timestamp}.png`,
+    objectUrl: URL.createObjectURL(blob),
+    width: dims.width,
+    height: dims.height,
+  };
+}

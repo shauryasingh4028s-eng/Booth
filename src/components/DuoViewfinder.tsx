@@ -1,0 +1,592 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Copy,
+  Check,
+  Share2,
+  Sun,
+  Timer,
+  TimerOff,
+  RotateCcw,
+  Users,
+  Eye,
+  EyeOff,
+  LogOut,
+} from 'lucide-react';
+import { generateRoomCode, normalizeRoomCode } from '../lib/duoSignaling';
+import type { UseDuoSessionReturn } from '../lib/useDuoSession';
+import { renderDuoStripToCanvas, type DuoLayoutId } from '../frames/duoComposer';
+import type { FilterDefinition, UserControls } from '../filters/types';
+import type { FrameOptions } from '../frames/types';
+import { BoothWebGLRenderer } from '../engine/webglRenderer';
+import { renderFilteredFrame } from '../engine/exportPipeline';
+import { soundEngine } from '../audio/soundEngine';
+
+interface DuoViewfinderProps {
+  session: UseDuoSessionReturn;
+  duoLayout: DuoLayoutId;
+  onDuoLayoutChange: (layout: DuoLayoutId) => void;
+  activeFilter: FilterDefinition;
+  controls: UserControls;
+  frameOptions: FrameOptions;
+  rendererRef: React.RefObject<BoothWebGLRenderer | null>;
+}
+
+export function DuoViewfinder({
+  session,
+  duoLayout,
+  onDuoLayoutChange,
+  activeFilter,
+  controls,
+  frameOptions,
+  rendererRef,
+}: DuoViewfinderProps) {
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [ringLight, setRingLight] = useState(false);
+  const [showReview, setShowReview] = useState(false);
+
+  const localVideoElRef = useRef<HTMLVideoElement | null>(null);
+  const remoteVideoElRef = useRef<HTMLVideoElement | null>(null);
+  const localCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const remoteCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const reviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  const liveRef = useRef({ activeFilter, controls, frameOptions });
+  liveRef.current = { activeFilter, controls, frameOptions };
+
+  // Automatically reveal completed strip once all 4 rows are captured
+  useEffect(() => {
+    if (session.isComplete) {
+      setShowReview(true);
+    }
+  }, [session.isComplete]);
+
+  // Reset review toggle when leaving room
+  useEffect(() => {
+    if (session.phase === 'lobby') {
+      setShowReview(false);
+    }
+  }, [session.phase]);
+
+  // Bind MediaStreams to hidden video elements for WebGL2 sampling
+  useEffect(() => {
+    if (localVideoElRef.current) {
+      localVideoElRef.current.srcObject = session.localStream;
+      if (session.localStream) localVideoElRef.current.play().catch(() => {});
+    }
+  }, [session.localStream]);
+
+  useEffect(() => {
+    if (remoteVideoElRef.current) {
+      remoteVideoElRef.current.srcObject = session.remoteStream;
+      if (session.remoteStream) remoteVideoElRef.current.play().catch(() => {});
+    }
+  }, [session.remoteStream]);
+
+  // Real-time dual WebGL2 preview loop for both split halves
+  useEffect(() => {
+    if (session.phase !== 'connected' || showReview) return;
+
+    const tick = () => {
+      const renderer = rendererRef.current;
+      const lv = localVideoElRef.current;
+      const rv = remoteVideoElRef.current;
+      const lc = localCanvasRef.current;
+      const rc = remoteCanvasRef.current;
+      const { activeFilter: f, controls: c, frameOptions: fo } = liveRef.current;
+
+      if (renderer && lv && lc && lv.readyState >= 2) {
+        const vw = lv.videoWidth || 640;
+        const vh = lv.videoHeight || 480;
+        const mirror = document.createElement('canvas');
+        mirror.width = vw;
+        mirror.height = vh;
+        const mctx = mirror.getContext('2d');
+        if (mctx) {
+          mctx.translate(vw, 0);
+          mctx.scale(-1, 1);
+          mctx.drawImage(lv, 0, 0, vw, vh);
+          const out = renderFilteredFrame(renderer, mirror, vw, vh, f, c, fo, {
+            maxDimension: 720,
+            time: performance.now() / 1000,
+          });
+          lc.width = out.width;
+          lc.height = out.height;
+          lc.getContext('2d')?.drawImage(out, 0, 0);
+        }
+      }
+
+      if (renderer && rv && rc && rv.readyState >= 2) {
+        const vw = rv.videoWidth || 640;
+        const vh = rv.videoHeight || 480;
+        const out = renderFilteredFrame(renderer, rv, vw, vh, f, c, fo, {
+          maxDimension: 720,
+          time: performance.now() / 1000,
+        });
+        rc.width = out.width;
+        rc.height = out.height;
+        rc.getContext('2d')?.drawImage(out, 0, 0);
+      }
+
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, [session.phase, showReview, rendererRef]);
+
+  // Render live completed Duo strip preview whenever filter/options/layout change
+  useEffect(() => {
+    if (!showReview || !reviewCanvasRef.current || !rendererRef.current) return;
+    renderDuoStripToCanvas(
+      rendererRef.current,
+      session.rows,
+      duoLayout,
+      activeFilter,
+      controls,
+      frameOptions,
+      reviewCanvasRef.current,
+      960
+    );
+  }, [showReview, session.rows, duoLayout, activeFilter, controls, frameOptions, rendererRef]);
+
+  const buildInviteUrl = (code: string) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('duo', code);
+    return url.toString();
+  };
+
+  const copyInviteLink = async (code: string) => {
+    const url = buildInviteUrl(code);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      soundEngine.playTick();
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleCreateRoom = async () => {
+    soundEngine.playTick();
+    const code = generateRoomCode();
+    const url = new URL(window.location.href);
+    url.searchParams.set('duo', code);
+    window.history.replaceState({}, '', url.toString());
+    await copyInviteLink(code);
+    await session.joinRoom(code, true);
+  };
+
+  const handleShareInvite = async () => {
+    if (!session.roomCode) return;
+    const url = buildInviteUrl(session.roomCode);
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: 'BOOTH DUO', url });
+        return;
+      } catch (err) {
+        if ((err as DOMException)?.name === 'AbortError') return;
+      }
+    }
+    await copyInviteLink(session.roomCode);
+  };
+
+  const handleJoinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = normalizeRoomCode(joinCodeInput);
+    if (code.length !== 4) return;
+    soundEngine.playTick();
+    const url = new URL(window.location.href);
+    url.searchParams.set('duo', code);
+    window.history.replaceState({}, '', url.toString());
+    await session.joinRoom(code, false);
+  };
+
+  const handleLeave = async () => {
+    soundEngine.playTick();
+    const url = new URL(window.location.href);
+    url.searchParams.delete('duo');
+    window.history.replaceState({}, '', url.toString());
+    await session.leaveRoom();
+  };
+
+  const isSurpriseHidden = session.shootMode === 'surprise' && !showReview;
+
+  return (
+    <main
+      className="relative flex-1 min-h-0 w-full bg-[#0B0B0C] flex items-center justify-center p-3 sm:p-5 overflow-hidden select-none"
+      style={
+        ringLight
+          ? { boxShadow: 'inset 0 0 60px 24px rgba(255, 244, 228, 0.85)' }
+          : undefined
+      }
+    >
+      {/* Hidden video elements for WebGL2 sampling */}
+      <video ref={localVideoElRef} playsInline muted autoPlay className="hidden" />
+      <video ref={remoteVideoElRef} playsInline muted autoPlay className="hidden" />
+
+      {/* Ring light toggle pill (always accessible in corner during active Duo session) */}
+      {session.phase === 'connected' && (
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.playTick();
+            setRingLight((prev) => !prev);
+          }}
+          aria-label="Toggle ring light"
+          className={`absolute top-3 right-3 h-7 px-2.5 flex items-center gap-1 rounded-[4px] border text-[9px] font-mono tracking-[0.12em] uppercase transition-colors cursor-pointer z-30 ${
+            ringLight
+              ? 'border-[#F2F1ED] bg-[#FFF4E4] text-[#0B0B0C]'
+              : 'border-white/[0.12] bg-[#141416]/85 text-[#7A7A82] hover:text-[#F2F1ED]'
+          }`}
+        >
+          <Sun size={11} strokeWidth={1.5} />
+          <span>LIGHT</span>
+        </button>
+      )}
+
+      {/* Lobby / Waiting / Error Card */}
+      {session.phase !== 'connected' && (
+        <div className="w-full max-w-sm bg-[#141416] border border-white/[0.08] rounded-[4px] p-6 font-mono space-y-5">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Users size={14} strokeWidth={1.5} className="text-[#FF4D00]" />
+              <h2 className="text-[13px] font-semibold tracking-[0.18em] text-[#F2F1ED] uppercase">
+                DUO DARKROOM
+              </h2>
+            </div>
+            <p className="text-[10px] tracking-[0.12em] text-[#7A7A82] uppercase">
+              PEER-TO-PEER · ZERO SERVER STORAGE
+            </p>
+          </div>
+
+          {!session.isConfigured && (
+            <div className="p-3 rounded-[3px] border border-[#FF4D00]/40 bg-[#FF4D00]/[0.06] text-[10px] text-[#F2F1ED]/90 space-y-1">
+              <p className="text-[#FF4D00] uppercase tracking-[0.1em]">SETUP REQUIRED</p>
+              <p className="text-[#7A7A82] leading-relaxed">
+                Add <code className="text-[#F2F1ED]">VITE_SUPABASE_URL</code> and{' '}
+                <code className="text-[#F2F1ED]">VITE_SUPABASE_ANON_KEY</code> to your environment
+                to enable live P2P rooms.
+              </p>
+            </div>
+          )}
+
+          {session.phase === 'waiting' && session.roomCode ? (
+            <div className="space-y-4">
+              <div className="p-3 rounded-[3px] bg-[#0B0B0C] border border-white/[0.08] flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00] led-pulse" />
+                  <span className="text-[10px] tracking-[0.12em] text-[#F2F1ED] uppercase">
+                    WAITING FOR PARTNER · {session.roomCode}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleShareInvite}
+                  className="flex-1 h-9 px-3 flex items-center justify-center gap-1.5 rounded-[4px] bg-[#FF4D00] text-[#0B0B0C] text-[10px] font-semibold tracking-[0.12em] uppercase hover:bg-[#F2F1ED] transition-colors cursor-pointer"
+                >
+                  <Share2 size={12} strokeWidth={1.75} />
+                  <span>SHARE LINK</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copyInviteLink(session.roomCode!)}
+                  className="h-9 px-3 flex items-center gap-1.5 rounded-[4px] border border-white/[0.12] text-[#F2F1ED] text-[10px] tracking-[0.12em] uppercase hover:border-white/[0.28] cursor-pointer"
+                >
+                  {copied ? <Check size={12} strokeWidth={1.75} /> : <Copy size={12} strokeWidth={1.5} />}
+                  <span>{copied ? 'COPIED' : 'COPY'}</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleLeave}
+                className="w-full h-8 text-[10px] tracking-[0.12em] uppercase text-[#7A7A82] hover:text-[#F2F1ED] cursor-pointer"
+              >
+                CANCEL
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {session.phase === 'connecting' && (
+                <div className="flex items-center gap-2 text-[10px] tracking-[0.12em] text-[#FF4D00] uppercase">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00] led-pulse" />
+                  <span>CONNECTING...</span>
+                </div>
+              )}
+
+              {session.phase === 'room-full' && (
+                <p className="text-[10px] text-[#FF4D00] uppercase tracking-[0.1em]">
+                  ROOM FULL (MAX 2 PARTICIPANTS)
+                </p>
+              )}
+
+              {session.error && (
+                <div className="p-2.5 rounded-[3px] border border-[#FF4D00]/40 bg-[#FF4D00]/[0.06] space-y-2">
+                  <p className="text-[10px] text-[#FF4D00] tracking-[0.06em] uppercase">
+                    {session.error}
+                  </p>
+                  {session.roomCode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playTick();
+                        session.retryConnection();
+                      }}
+                      className="h-7 px-3 flex items-center gap-1.5 rounded-[3px] border border-[#FF4D00] text-[#F2F1ED] text-[9px] font-mono tracking-[0.12em] uppercase hover:bg-[#FF4D00] hover:text-[#0B0B0C] transition-colors cursor-pointer"
+                    >
+                      <RotateCcw size={10} strokeWidth={1.5} />
+                      <span>RETRY</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={!session.isConfigured || session.phase === 'connecting'}
+                onClick={handleCreateRoom}
+                className={`w-full h-10 rounded-[4px] text-[10px] font-semibold tracking-[0.14em] uppercase transition-colors cursor-pointer ${
+                  session.isConfigured
+                    ? 'bg-[#FF4D00] text-[#0B0B0C] hover:bg-[#F2F1ED]'
+                    : 'bg-white/[0.06] text-[#7A7A82] cursor-not-allowed'
+                }`}
+              >
+                CREATE INVITE LINK
+              </button>
+
+              <div className="flex items-center gap-2">
+                <span className="flex-1 h-px bg-white/[0.08]" />
+                <span className="text-[9px] tracking-[0.14em] text-[#7A7A82]">OR</span>
+                <span className="flex-1 h-px bg-white/[0.08]" />
+              </div>
+
+              <form onSubmit={handleJoinSubmit} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  maxLength={4}
+                  value={joinCodeInput}
+                  onChange={(e) => setJoinCodeInput(normalizeRoomCode(e.target.value))}
+                  placeholder="CODE"
+                  className="flex-1 h-9 px-3 rounded-[4px] bg-[#0B0B0C] border border-white/[0.12] text-[12px] tracking-[0.28em] uppercase text-[#F2F1ED] placeholder:text-[#7A7A82]/50 focus:outline-none focus:border-[#FF4D00]"
+                />
+                <button
+                  type="submit"
+                  disabled={!session.isConfigured || joinCodeInput.length !== 4}
+                  className={`h-9 px-4 rounded-[4px] text-[10px] tracking-[0.14em] uppercase transition-colors cursor-pointer ${
+                    session.isConfigured && joinCodeInput.length === 4
+                      ? 'bg-[#F2F1ED] text-[#0B0B0C] hover:bg-[#FF4D00]'
+                      : 'bg-white/[0.06] text-[#7A7A82] cursor-not-allowed'
+                  }`}
+                >
+                  JOIN
+                </button>
+              </form>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Connected Split Viewfinder or Completed Strip Review */}
+      {session.phase === 'connected' && (
+        <div className="relative w-full h-full max-w-[1160px] flex flex-col items-center justify-center gap-2.5">
+          {/* Minimal top bar inside Duo stage */}
+          <div className="flex items-center gap-2 flex-wrap justify-center z-20">
+            {/* LIVE | SURPRISE toggle */}
+            <div className="flex items-center bg-[#141416] border border-white/[0.08] rounded-[4px] p-0.5">
+              {(['live', 'surprise'] as const).map((m) => {
+                const active = session.shootMode === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => session.setShootMode(m)}
+                    className={`px-2 py-0.5 flex items-center gap-1 text-[9px] font-mono tracking-[0.1em] uppercase rounded-[2px] cursor-pointer ${
+                      active ? 'bg-[#F2F1ED] text-[#0B0B0C]' : 'text-[#7A7A82] hover:text-[#F2F1ED]'
+                    }`}
+                  >
+                    {m === 'live' ? <Eye size={10} strokeWidth={1.5} /> : <EyeOff size={10} strokeWidth={1.5} />}
+                    <span>{m}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* SPLIT 4-CUT | STORY DUO toggle */}
+            <div className="flex items-center bg-[#141416] border border-white/[0.08] rounded-[4px] p-0.5">
+              {([
+                { id: 'split-4-cut', label: 'SPLIT 4-CUT' },
+                { id: 'story-duo', label: 'STORY DUO' },
+              ] as const).map((l) => {
+                const active = duoLayout === l.id;
+                return (
+                  <button
+                    key={l.id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playTick();
+                      onDuoLayoutChange(l.id);
+                    }}
+                    className={`px-2 py-0.5 text-[9px] font-mono tracking-[0.1em] uppercase rounded-[2px] cursor-pointer whitespace-nowrap ${
+                      active ? 'bg-[#F2F1ED] text-[#0B0B0C]' : 'text-[#7A7A82] hover:text-[#F2F1ED]'
+                    }`}
+                  >
+                    {l.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {session.isComplete && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playTick();
+                  setShowReview((prev) => !prev);
+                }}
+                className="h-6 px-2 rounded-[3px] border border-white/[0.12] bg-[#141416] text-[9px] font-mono tracking-[0.1em] uppercase text-[#F2F1ED] hover:border-[#FF4D00] cursor-pointer"
+              >
+                {showReview ? 'LIVE CAM' : 'VIEW STRIP'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleLeave}
+              title="Leave Duo room"
+              className="h-6 px-2 flex items-center gap-1 rounded-[3px] border border-white/[0.1] bg-[#141416] text-[9px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#FF4D00] hover:border-[#FF4D00] cursor-pointer"
+            >
+              <LogOut size={10} strokeWidth={1.5} />
+              <span>{session.roomCode}</span>
+            </button>
+          </div>
+
+          {/* Stage content */}
+          {showReview ? (
+            <div className="relative flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-2">
+              <canvas
+                ref={reviewCanvasRef}
+                className="max-h-full max-w-full w-auto h-auto object-contain rounded-[2px] shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+              />
+              {/* Single-row Retake pills */}
+              <div className="flex items-center gap-1.5">
+                {[0, 1, 2, 3].map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => {
+                      setShowReview(false);
+                      session.triggerRetakeRow(r);
+                    }}
+                    className="h-6 px-2 flex items-center gap-1 rounded-[3px] border border-white/[0.14] bg-[#141416]/90 text-[9px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#FF4D00] hover:border-[#FF4D00] cursor-pointer"
+                  >
+                    <RotateCcw size={10} strokeWidth={1.5} />
+                    <span>R{r + 1}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="relative flex-1 min-h-0 w-full flex items-center justify-center">
+              {/* 2-Column Side-by-Side Split with 2px #0B0B0C Center Seam */}
+              <div className="relative w-full max-w-[920px] h-full max-h-[520px] grid grid-cols-2 bg-[#0B0B0C] gap-[2px] rounded-[2px] overflow-hidden border border-white/[0.08]">
+                {/* Left: Local Camera (mirrored) */}
+                <div className="relative w-full h-full bg-[#141416] overflow-hidden">
+                  <canvas
+                    ref={localCanvasRef}
+                    className="w-full h-full object-cover"
+                  />
+                  <span className="pointer-events-none absolute top-2 left-2.5 text-[9px] font-mono tracking-[0.12em] uppercase text-[#F2F1ED]/75 bg-black/45 px-1.5 py-0.5 rounded-[2px]">
+                    YOU
+                  </span>
+                </div>
+
+                {/* Right: Remote Partner Camera */}
+                <div className="relative w-full h-full bg-[#141416] overflow-hidden">
+                  <canvas
+                    ref={remoteCanvasRef}
+                    className={`w-full h-full object-cover transition-opacity ${
+                      isSurpriseHidden ? 'opacity-20 blur-xl' : 'opacity-100'
+                    }`}
+                  />
+                  {isSurpriseHidden && (
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#0B0B0C]/45 backdrop-blur-md px-4 text-center">
+                      <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-[#F2F1ED]/85">
+                        SURPRISE MODE · HIDDEN UNTIL REVEAL
+                      </span>
+                    </div>
+                  )}
+                  <span className="pointer-events-none absolute top-2 right-2.5 text-[9px] font-mono tracking-[0.12em] uppercase text-[#F2F1ED]/75 bg-black/45 px-1.5 py-0.5 rounded-[2px]">
+                    PARTNER
+                  </span>
+                </div>
+
+                {/* Countdown Overlay */}
+                {session.countdown !== null && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-30">
+                    <span
+                      key={session.countdown}
+                      className="animate-countdown text-[96px] sm:text-[132px] font-mono font-semibold text-[#F2F1ED] drop-shadow-[0_4px_24px_rgba(0,0,0,0.85)]"
+                    >
+                      {session.countdown}
+                    </span>
+                  </div>
+                )}
+
+                {/* Flash */}
+                {session.showFlash && (
+                  <div className="pointer-events-none absolute inset-0 bg-white animate-flash z-40" />
+                )}
+              </div>
+
+              {/* Bottom Shutter & Timer Bar */}
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-3 z-20">
+                <button
+                  type="button"
+                  onClick={session.cycleTimer}
+                  className={`min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-[4px] border text-[10px] font-mono tracking-[0.1em] uppercase backdrop-blur-sm cursor-pointer ${
+                    session.timerSeconds === 0
+                      ? 'border-white/[0.12] bg-[#141416]/85 text-[#7A7A82] hover:text-[#F2F1ED]'
+                      : 'border-[#FF4D00] bg-[#FF4D00]/20 text-[#F2F1ED]'
+                  }`}
+                >
+                  {session.timerSeconds === 0 ? (
+                    <TimerOff size={11} strokeWidth={1.5} />
+                  ) : (
+                    <Timer size={11} strokeWidth={1.5} className="text-[#FF4D00]" />
+                  )}
+                  <span>{session.timerSeconds === 0 ? 'OFF' : `${session.timerSeconds}S`}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={session.triggerShutter}
+                  disabled={session.isBusy}
+                  aria-label="Duo synced shutter"
+                  className={`relative w-16 h-16 md:w-14 md:h-14 rounded-full border-2 border-[#F2F1ED] bg-[#141416]/60 p-1 flex items-center justify-center transition-transform cursor-pointer ${
+                    session.isBusy ? 'opacity-50 cursor-not-allowed' : 'hover:scale-105 active:scale-95'
+                  }`}
+                >
+                  <span className="w-full h-full rounded-full bg-[#FF4D00] flex items-center justify-center">
+                    <span className="text-[11px] font-mono font-semibold text-[#0B0B0C] tabular-nums">
+                      {session.capturedCount}/4
+                    </span>
+                  </span>
+                </button>
+
+                <div className="min-w-[44px] md:min-w-[52px]" />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </main>
+  );
+}

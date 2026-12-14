@@ -3,10 +3,12 @@ import { Analytics } from '@vercel/analytics/react';
 import { TopBar, type SourceMode } from './components/TopBar';
 import { Viewfinder } from './components/Viewfinder';
 import { ControlDeck, type ControlTabId } from './components/ControlDeck';
+import { DuoViewfinder } from './components/DuoViewfinder';
 import { PrintEjectModal } from './components/PrintEjectModal';
 import { FILTERS, FILTERS_BY_ID, getFiltersByCategory } from './filters/registry';
 import type { FilterDefinition, UserControls } from './filters/types';
 import { FRAMES_BY_ID } from './frames/registry';
+import { renderDuoExportArtifact, type DuoLayoutId } from './frames/duoComposer';
 import type { BoothFrameId, FrameOptions } from './frames/types';
 import { BoothWebGLRenderer } from './engine/webglRenderer';
 import {
@@ -18,6 +20,8 @@ import {
 import { loadImageFromFile, loadSamplePhoto, type LoadedSource } from './utils/samplePhoto';
 import { soundEngine } from './audio/soundEngine';
 import { useFilterCollections } from './hooks/useFilterCollections';
+import { useDuoSession } from './lib/useDuoSession';
+import { normalizeRoomCode } from './lib/duoSignaling';
 
 const PREVIEW_MAX_DIM = 1200;
 const THUMB_MAX_DIM = 180;
@@ -68,6 +72,25 @@ export function App() {
   // Print Ejection & 3D Tilt Inspection artifact
   const [ejectArtifact, setEjectArtifact] = useState<ExportArtifact | null>(null);
 
+  // DUO Couple Photo Booth (WebRTC + Supabase Realtime)
+  const [duoLayout, setDuoLayout] = useState<DuoLayoutId>('split-4-cut');
+  const duoSession = useDuoSession(sourceMode === 'duo');
+  const deepLinkJoinedRef = useRef(false);
+
+  // Deep link auto-join when loaded with ?duo=XXXX
+  useEffect(() => {
+    if (deepLinkJoinedRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const duoCode = normalizeRoomCode(params.get('duo') || '');
+    if (duoCode.length === 4) {
+      deepLinkJoinedRef.current = true;
+      setSourceMode('duo');
+      setTimeout(() => {
+        duoSession.joinRoom(duoCode);
+      }, 80);
+    }
+  }, [duoSession]);
+
   // Track pasted object URLs for clean revocation
   const objectUrlsRef = useRef<string[]>([]);
   const toastTimerRef = useRef<number | null>(null);
@@ -88,9 +111,10 @@ export function App() {
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraRetryKey, setCameraRetryKey] = useState(0);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
-  const [timerSeconds, setTimerSeconds] = useState<3 | 5>(3);
+  const [timerSeconds, setTimerSeconds] = useState<0 | 3 | 5>(0);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [burstIndex, setBurstIndex] = useState<number | null>(null);
+  const [manualBurstShots, setManualBurstShots] = useState<LoadedSource[]>([]);
   const [retakeSlotIndex, setRetakeSlotIndex] = useState<number | null>(null);
   const [showFlash, setShowFlash] = useState(false);
 
@@ -189,6 +213,7 @@ export function App() {
 
   const handleFrameChange = useCallback((nextFrame: BoothFrameId) => {
     soundEngine.playTick();
+    setManualBurstShots([]);
     setFrameId(nextFrame);
   }, []);
 
@@ -734,7 +759,7 @@ export function App() {
     setSourceMode('camera');
   }, []);
 
-  // Shutter handler (single shot, 3S/5S countdown, multi-shot burst, and single-slot retake)
+  // Shutter handler (instant OFF capture, manual-advance strips, 3S/5S countdown bursts, and single-slot retake)
   const handleShutter = useCallback(async () => {
     if (!cameraReady || countdown !== null || burstIndex !== null) return;
 
@@ -749,7 +774,9 @@ export function App() {
 
     // Single-slot retake: replace only the targeted slot and return to review
     if (retakeSlotIndex !== null) {
-      await runCountdown(timerSeconds);
+      if (timerSeconds > 0) {
+        await runCountdown(timerSeconds);
+      }
       soundEngine.playShutter();
       triggerFlash();
       const frame = captureRawVideoFrame();
@@ -768,6 +795,28 @@ export function App() {
     const isContactBurst = frameId === 'story' && frameOptions.storyFit === 'contact';
     if (frameId === '4-cut' || isContactBurst) {
       const totalShots = frameId === '4-cut' ? 4 : 3;
+
+      // Manual-advance strip capture when timer is OFF (0s)
+      if (timerSeconds === 0) {
+        soundEngine.playShutter();
+        triggerFlash();
+        const frame = captureRawVideoFrame();
+        if (!frame) return;
+
+        const base = manualBurstShots.length >= totalShots ? [] : manualBurstShots;
+        const nextShots = [...base, frame];
+        if (nextShots.length >= totalShots) {
+          setSources(nextShots);
+          setManualBurstShots([]);
+          setSourceMode('upload');
+        } else {
+          setManualBurstShots(nextShots);
+        }
+        return;
+      }
+
+      // Automatic timed multi-shot burst when timer is 3S or 5S
+      setManualBurstShots([]);
       const captured: LoadedSource[] = [];
       for (let i = 0; i < totalShots; i++) {
         setBurstIndex(i);
@@ -787,7 +836,9 @@ export function App() {
         setSourceMode('upload');
       }
     } else {
-      await runCountdown(timerSeconds);
+      if (timerSeconds > 0) {
+        await runCountdown(timerSeconds);
+      }
       soundEngine.playShutter();
       triggerFlash();
       const frame = captureRawVideoFrame();
@@ -800,6 +851,7 @@ export function App() {
     cameraReady,
     countdown,
     burstIndex,
+    manualBurstShots,
     retakeSlotIndex,
     frameId,
     frameOptions.storyFit,
@@ -811,6 +863,34 @@ export function App() {
   // Save full-res PNG -> open physical Print Ejection 3D Inspection overlay
   const handleSave = useCallback(() => {
     if (isSaving) return;
+
+    if (sourceMode === 'duo') {
+      if (!duoSession.isComplete) return;
+      setIsSaving(true);
+      soundEngine.playPrint();
+      setTimeout(async () => {
+        try {
+          const artifact = await renderDuoExportArtifact(
+            duoSession.rows,
+            duoLayout,
+            activeFilter,
+            controls,
+            frameOptions
+          );
+          if (artifact) {
+            setEjectArtifact((prev) => {
+              if (prev) URL.revokeObjectURL(prev.objectUrl);
+              return artifact;
+            });
+          }
+        } catch (err) {
+          console.error('Duo export failed:', err);
+        } finally {
+          setIsSaving(false);
+        }
+      }, 60);
+      return;
+    }
 
     let exportSources = sources;
     if (sourceMode === 'camera') {
@@ -846,7 +926,19 @@ export function App() {
         setTimeout(() => setIsPrinting(false), 380);
       }
     }, 60);
-  }, [isSaving, sources, sourceMode, captureRawVideoFrame, activeFilter, controls, frameId, frameOptions]);
+  }, [
+    isSaving,
+    sources,
+    sourceMode,
+    duoSession.isComplete,
+    duoSession.rows,
+    duoLayout,
+    captureRawVideoFrame,
+    activeFilter,
+    controls,
+    frameId,
+    frameOptions,
+  ]);
 
   const handleCloseEject = useCallback(() => {
     setEjectArtifact((prev) => {
@@ -865,7 +957,12 @@ export function App() {
     [ejectArtifact]
   );
 
-  const canSave = sourceMode === 'camera' ? cameraReady : sources.length > 0;
+  const canSave =
+    sourceMode === 'duo'
+      ? duoSession.isComplete
+      : sourceMode === 'camera'
+        ? cameraReady
+        : sources.length > 0;
 
   return (
     <div className="h-[100dvh] w-full bg-[#0B0B0C] text-[#F2F1ED] flex flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
@@ -873,7 +970,10 @@ export function App() {
         sourceMode={sourceMode}
         onSourceModeChange={(m) => {
           soundEngine.playTick();
-          if (m === 'upload') setRetakeSlotIndex(null);
+          if (m === 'upload') {
+            setRetakeSlotIndex(null);
+            setManualBurstShots([]);
+          }
           setSourceMode(m);
         }}
         frameId={frameId}
@@ -886,51 +986,64 @@ export function App() {
         isSaving={isSaving}
       />
 
-      <Viewfinder
-        sourceMode={sourceMode}
-        onSwitchToUpload={() => {
-          soundEngine.playTick();
-          setSourceMode('upload');
-        }}
-        hasPhoto={sources.length > 0}
-        frameId={frameId}
-        storyFit={frameOptions.storyFit}
-        showStoryGuide={frameOptions.showStoryGuide}
-        storyPanX={frameOptions.storyPanX}
-        storyPanY={frameOptions.storyPanY}
-        storySlotPans={frameOptions.storySlotPans}
-        onStoryPanChange={handleStoryPanChange}
-        filterCode={activeFilter.code}
-        filterName={activeFilter.name}
-        previewCanvasRef={previewCanvasRef}
-        isDragging={isDragging}
-        onDragStateChange={setIsDragging}
-        onFileSelected={handleFileSelected}
-        onLoadSample={handleLoadSample}
-        isComparing={isComparing}
-        onCompareChange={setIsComparing}
-        isPrinting={isPrinting}
-        cameraReady={cameraReady}
-        cameraError={cameraError}
-        onRetryCamera={() => setCameraRetryKey((k) => k + 1)}
-        onFlipCamera={handleFlipCamera}
-        facingMode={facingMode}
-        timerSeconds={timerSeconds}
-        onCycleTimer={() => {
-          soundEngine.playTick();
-          setTimerSeconds((prev) => (prev === 3 ? 5 : 3));
-        }}
-        countdown={countdown}
-        burstIndex={burstIndex}
-        retakeSlotIndex={retakeSlotIndex}
-        showFlash={showFlash}
-        onShutter={handleShutter}
-        toastMessage={toastMessage}
-        slotCount={sources.length}
-        activeSlotIndex={activeSlotIndex}
-        onRequestSlotReplace={setActiveSlotIndex}
-        onRetakeSlot={handleRetakeSlot}
-      />
+      {sourceMode === 'duo' ? (
+        <DuoViewfinder
+          session={duoSession}
+          duoLayout={duoLayout}
+          onDuoLayoutChange={setDuoLayout}
+          activeFilter={activeFilter}
+          controls={controls}
+          frameOptions={frameOptions}
+          rendererRef={rendererRef}
+        />
+      ) : (
+        <Viewfinder
+          sourceMode={sourceMode}
+          onSwitchToUpload={() => {
+            soundEngine.playTick();
+            setSourceMode('upload');
+          }}
+          hasPhoto={sources.length > 0}
+          frameId={frameId}
+          storyFit={frameOptions.storyFit}
+          showStoryGuide={frameOptions.showStoryGuide}
+          storyPanX={frameOptions.storyPanX}
+          storyPanY={frameOptions.storyPanY}
+          storySlotPans={frameOptions.storySlotPans}
+          onStoryPanChange={handleStoryPanChange}
+          filterCode={activeFilter.code}
+          filterName={activeFilter.name}
+          previewCanvasRef={previewCanvasRef}
+          isDragging={isDragging}
+          onDragStateChange={setIsDragging}
+          onFileSelected={handleFileSelected}
+          onLoadSample={handleLoadSample}
+          isComparing={isComparing}
+          onCompareChange={setIsComparing}
+          isPrinting={isPrinting}
+          cameraReady={cameraReady}
+          cameraError={cameraError}
+          onRetryCamera={() => setCameraRetryKey((k) => k + 1)}
+          onFlipCamera={handleFlipCamera}
+          facingMode={facingMode}
+          timerSeconds={timerSeconds}
+          onCycleTimer={() => {
+            soundEngine.playTick();
+            setTimerSeconds((prev) => (prev === 0 ? 3 : prev === 3 ? 5 : 0));
+          }}
+          countdown={countdown}
+          burstIndex={burstIndex}
+          manualShotCount={manualBurstShots.length}
+          retakeSlotIndex={retakeSlotIndex}
+          showFlash={showFlash}
+          onShutter={handleShutter}
+          toastMessage={toastMessage}
+          slotCount={sources.length}
+          activeSlotIndex={activeSlotIndex}
+          onRequestSlotReplace={setActiveSlotIndex}
+          onRetakeSlot={handleRetakeSlot}
+        />
+      )}
 
       <ControlDeck
         activeTab={activeTab}

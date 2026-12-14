@@ -1,4 +1,4 @@
-const CACHE_NAME = 'booth-v2';
+const CACHE_NAME = 'booth-v3';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -35,9 +35,10 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Never intercept or cache Vercel analytics/insights endpoints
-  if (url.pathname.startsWith('/_vercel')) return;
-  // Only handle http(s) same-origin or Google Fonts requests
+  // Never intercept or cache Vercel analytics or Supabase Realtime/REST endpoints
+  if (url.pathname.startsWith('/_vercel') || url.hostname.includes('supabase.co')) {
+    return;
+  }
   if (!url.protocol.startsWith('http')) return;
   const isSameOrigin = url.origin === self.location.origin;
   const isFont =
@@ -45,7 +46,7 @@ self.addEventListener('fetch', (event) => {
     url.hostname === 'fonts.gstatic.com';
   if (!isSameOrigin && !isFont) return;
 
-  // Network-First with Cache Fallback
+  // Network-First with Cache Fallback for instant updates when online
   event.respondWith(
     fetch(request)
       .then((response) => {

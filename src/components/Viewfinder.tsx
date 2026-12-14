@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Upload, Eye, Timer, Camera, RefreshCw, SwitchCamera, RotateCcw } from 'lucide-react';
+import { Upload, Eye, Timer, TimerOff, Camera, RefreshCw, SwitchCamera, RotateCcw } from 'lucide-react';
 import type { BoothFrameId, StoryFitMode, StoryPanPoint } from '../frames/types';
 import type { SourceMode } from './TopBar';
 
@@ -30,10 +30,11 @@ interface ViewfinderProps {
   onRetryCamera: () => void;
   onFlipCamera: () => void;
   facingMode: 'user' | 'environment';
-  timerSeconds: 3 | 5;
+  timerSeconds: 0 | 3 | 5;
   onCycleTimer: () => void;
   countdown: number | null;
   burstIndex: number | null;
+  manualShotCount: number;
   retakeSlotIndex: number | null;
   showFlash: boolean;
   onShutter: () => void;
@@ -75,6 +76,7 @@ export function Viewfinder({
   onCycleTimer,
   countdown,
   burstIndex,
+  manualShotCount,
   retakeSlotIndex,
   showFlash,
   onShutter,
@@ -280,6 +282,16 @@ export function Viewfinder({
                 SHOT {burstIndex + 1} / {burstTotal}
               </div>
             )}
+
+            {sourceMode === 'camera' &&
+              burstIndex === null &&
+              retakeSlotIndex === null &&
+              manualShotCount > 0 &&
+              (frameId === '4-cut' || (isMultiStory && storyFit === 'contact')) && (
+                <div className="pointer-events-none absolute top-2 right-3 px-2 py-0.5 rounded-[3px] bg-[#141416]/90 border border-[#FF4D00] text-[#F2F1ED] text-[10px] font-mono font-semibold tracking-[0.12em] z-10 tabular-nums">
+                  {manualShotCount}/{burstTotal}
+                </div>
+              )}
           </>
         )}
 
@@ -473,26 +485,42 @@ export function Viewfinder({
             <button
               type="button"
               onClick={onCycleTimer}
-              title={`Countdown timer: ${timerSeconds}s (click to toggle 3S / 5S)`}
-              aria-label={`Countdown timer ${timerSeconds} seconds`}
-              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-[4px] border border-[#FF4D00] bg-[#FF4D00]/20 text-[#FF4D00] text-[10px] font-mono tracking-[0.1em] uppercase backdrop-blur-sm transition-colors cursor-pointer"
+              title={`Countdown timer: ${timerSeconds === 0 ? 'OFF' : `${timerSeconds}S`} (click to cycle OFF / 3S / 5S)`}
+              aria-label={`Countdown timer ${timerSeconds === 0 ? 'off' : `${timerSeconds} seconds`}`}
+              className={`min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-[4px] border text-[10px] font-mono tracking-[0.1em] uppercase backdrop-blur-sm transition-colors cursor-pointer ${
+                timerSeconds === 0
+                  ? 'border-white/[0.08] bg-[#141416]/85 text-[#7A7A82] hover:text-[#F2F1ED]'
+                  : 'border-[#FF4D00] bg-[#FF4D00]/20 text-[#F2F1ED]'
+              }`}
             >
-              <Timer size={11} strokeWidth={1.5} />
-              <span>{timerSeconds}S</span>
+              {timerSeconds === 0 ? (
+                <TimerOff size={11} strokeWidth={1.5} />
+              ) : (
+                <Timer size={11} strokeWidth={1.5} className="text-[#FF4D00]" />
+              )}
+              <span>{timerSeconds === 0 ? 'OFF' : `${timerSeconds}S`}</span>
             </button>
 
             <button
               type="button"
               onClick={onShutter}
               disabled={countdown !== null || burstIndex !== null}
-              aria-label={frameId === '4-cut' ? 'Capture 4-shot burst' : 'Capture photo'}
-              className={`w-16 h-16 md:w-14 md:h-14 rounded-full border-2 border-[#F2F1ED] bg-[#141416]/60 p-1 flex items-center justify-center transition-transform cursor-pointer ${
+              aria-label={frameId === '4-cut' ? 'Capture 4-shot strip' : 'Capture photo'}
+              className={`relative w-16 h-16 md:w-14 md:h-14 rounded-full border-2 border-[#F2F1ED] bg-[#141416]/60 p-1 flex items-center justify-center transition-transform cursor-pointer ${
                 countdown !== null || burstIndex !== null
                   ? 'opacity-50 cursor-not-allowed'
                   : 'hover:scale-105 active:scale-95'
               }`}
             >
-              <span className="w-full h-full rounded-full bg-[#FF4D00]" />
+              <span className="w-full h-full rounded-full bg-[#FF4D00] flex items-center justify-center">
+                {manualShotCount > 0 &&
+                  retakeSlotIndex === null &&
+                  (frameId === '4-cut' || (isMultiStory && storyFit === 'contact')) && (
+                    <span className="text-[11px] font-mono font-semibold text-[#0B0B0C] tabular-nums">
+                      {manualShotCount}/{burstTotal}
+                    </span>
+                  )}
+              </span>
             </button>
 
             <button
