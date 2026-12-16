@@ -1,6 +1,7 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 
 export type DuoShootMode = 'live' | 'surprise';
+export type DuoShotCount = 1 | 4;
 export type DuoTimerSeconds = 0 | 3 | 5;
 
 export interface CountdownPayload {
@@ -15,8 +16,16 @@ export type DuoSignalEvent =
   | { type: 'answer'; sdp: RTCSessionDescriptionInit }
   | { type: 'ice-candidate'; candidate: RTCIceCandidateInit }
   | { type: 'mode-sync'; mode: DuoShootMode }
+  | {
+      type: 'duo-config';
+      shotCount?: DuoShotCount;
+      timerSeconds?: DuoTimerSeconds;
+      mode?: DuoShootMode;
+    }
   | { type: 'countdown-start'; payload: CountdownPayload }
-  | { type: 'retake-row'; row: number };
+  | { type: 'surprise-progress'; count: number; total: number; ready: boolean }
+  | { type: 'retake-row'; row: number }
+  | { type: 'duo-discard' };
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -100,7 +109,6 @@ export async function joinDuoChannel(
     const keys = Object.keys(state).sort();
 
     if (keys.length > 2) {
-      // Only allow the earliest 2 peers in the room
       const allowed = keys.slice(0, 2);
       if (!allowed.includes(peerId)) {
         rejectedAsFull = true;

@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, PenTool, Trash2, Undo2 } from 'lucide-react';
+import { Download, PenTool, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import { isTouchMobileDevice, type ExportArtifact } from '../engine/exportPipeline';
 import { soundEngine } from '../audio/soundEngine';
+import {
+  drawStickersToContext,
+  StickerLayer,
+  StickerTray,
+  type PlacedSticker,
+} from './StickerLayer';
 
 interface InkPoint {
   x: number; // normalized 0..1
@@ -61,13 +67,21 @@ function drawStrokesToContext(
 
 interface PrintEjectModalProps {
   artifact: ExportArtifact | null;
+  initialStickers?: PlacedSticker[];
+  onStickersChange?: (next: PlacedSticker[]) => void;
   onDownload: (overrideArtifact?: ExportArtifact) => void;
   onClose: () => void;
 }
 
 const MAX_TILT = 14;
 
-export function PrintEjectModal({ artifact, onDownload, onClose }: PrintEjectModalProps) {
+export function PrintEjectModal({
+  artifact,
+  initialStickers,
+  onStickersChange,
+  onDownload,
+  onClose,
+}: PrintEjectModalProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -80,22 +94,38 @@ export function PrintEjectModal({ artifact, onDownload, onClose }: PrintEjectMod
   const [inkColor, setInkColor] = useState(INK_SWATCHES[0].color);
   const [strokes, setStrokes] = useState<InkStroke[]>([]);
 
-  // Reset ink state whenever a new print artifact is opened
+  const [stickerMode, setStickerMode] = useState(false);
+  const [stickers, setStickers] = useState<PlacedSticker[]>([]);
+  const [selectedStickerUid, setSelectedStickerUid] = useState<string | null>(null);
+
+  const tiltPaused = inkMode || stickerMode;
+
+  // Reset ink & sticker state whenever a new print artifact is opened
   useEffect(() => {
     setInkMode(false);
     setStrokes([]);
     drawingRef.current = null;
+    setStickerMode(false);
+    setStickers(initialStickers ?? []);
+    setSelectedStickerUid(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [artifact?.objectUrl]);
 
-  // Close on Escape
+  // Close on Escape (deselects sticker first if one is selected)
   useEffect(() => {
     if (!artifact) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (selectedStickerUid) {
+          setSelectedStickerUid(null);
+          return;
+        }
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [artifact, onClose]);
+  }, [artifact, selectedStickerUid, onClose]);
 
   // Redraw ink overlay canvas whenever strokes or image dimensions change
   const redrawInkCanvas = useCallback(
@@ -151,9 +181,9 @@ export function PrintEjectModal({ artifact, onDownload, onClose }: PrintEjectMod
 
     rafRef.current = requestAnimationFrame(applyVars);
 
-    // Optional passive gyroscope tilt on mobile devices (paused while INK is active)
+    // Optional passive gyroscope tilt on mobile devices (paused while INK or STICKERS is active)
     const onOrientation = (e: DeviceOrientationEvent) => {
-      if (inkMode) return;
+      if (tiltPaused) return;
       if (e.gamma === null || e.beta === null) return;
       const ry = Math.max(-MAX_TILT, Math.min(MAX_TILT, e.gamma * 0.45));
       const rx = Math.max(-MAX_TILT, Math.min(MAX_TILT, (e.beta - 45) * -0.35));
@@ -175,21 +205,21 @@ export function PrintEjectModal({ artifact, onDownload, onClose }: PrintEjectMod
         window.removeEventListener('deviceorientation', onOrientation);
       }
     };
-  }, [artifact, inkMode]);
+  }, [artifact, tiltPaused]);
 
-  // Ease card flat immediately when entering INK mode
+  // Ease card flat immediately when entering INK or STICKERS mode
   useEffect(() => {
-    if (inkMode) {
+    if (tiltPaused) {
       targetRef.current = { rx: 0, ry: 0, gx: 50, gy: 50 };
     }
-  }, [inkMode]);
+  }, [tiltPaused]);
 
   if (!artifact) return null;
 
   const isMobile = isTouchMobileDevice();
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (inkMode) return;
+    if (tiltPaused) return;
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
     const nx = (e.clientX - rect.left) / rect.width;
@@ -203,8 +233,46 @@ export function PrintEjectModal({ artifact, onDownload, onClose }: PrintEjectMod
   };
 
   const handleStagePointerLeave = () => {
-    if (inkMode) return;
+    if (tiltPaused) return;
     targetRef.current = { rx: 0, ry: 0, gx: 50, gy: 50 };
+  };
+
+  const handleAddSticker = (stickerId: string, defaultScale = 0.18) => {
+    const uid = `stk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const offsetX = (Math.random() - 0.5) * 0.1;
+    const offsetY = (Math.random() - 0.5) * 0.1;
+    const rot = Math.round((Math.random() - 0.5) * 10);
+    const newItem: PlacedSticker = {
+      uid,
+      stickerId,
+      x: 0.5 + offsetX,
+      y: 0.5 + offsetY,
+      scale: defaultScale,
+      rotation: rot,
+    };
+    setStickers((prev) => {
+      const next = [...prev, newItem];
+      onStickersChange?.(next);
+      return next;
+    });
+    setSelectedStickerUid(uid);
+  };
+
+  const handleUpdateSticker = (uid: string, patch: Partial<PlacedSticker>) => {
+    setStickers((prev) => {
+      const next = prev.map((item) => (item.uid === uid ? { ...item, ...patch } : item));
+      onStickersChange?.(next);
+      return next;
+    });
+  };
+
+  const handleDeleteSticker = (uid: string) => {
+    setStickers((prev) => {
+      const next = prev.filter((item) => item.uid !== uid);
+      onStickersChange?.(next);
+      return next;
+    });
+    setSelectedStickerUid((prev) => (prev === uid ? null : prev));
   };
 
   // Freehand marker handlers on normalized 0..1 coordinates
@@ -247,17 +315,17 @@ export function PrintEjectModal({ artifact, onDownload, onClose }: PrintEjectMod
   };
 
   const handleDownloadClick = async () => {
-    if (strokes.length === 0) {
+    if (strokes.length === 0 && stickers.length === 0) {
       onDownload();
       return;
     }
 
-    // Composite normalized strokes at full resolution onto the exported PNG
+    // Composite normalized INK strokes & vector STICKERS at full resolution onto exported PNG
     const img = new Image();
     img.src = artifact.objectUrl;
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve();
-      img.onerror = () => reject(new Error('Failed to load print for ink composite'));
+      img.onerror = () => reject(new Error('Failed to load print for composite'));
     });
 
     const out = document.createElement('canvas');
@@ -269,7 +337,12 @@ export function PrintEjectModal({ artifact, onDownload, onClose }: PrintEjectMod
       return;
     }
     ctx.drawImage(img, 0, 0, out.width, out.height);
-    drawStrokesToContext(ctx, strokes, out.width, out.height);
+    if (strokes.length > 0) {
+      drawStrokesToContext(ctx, strokes, out.width, out.height);
+    }
+    if (stickers.length > 0) {
+      await drawStickersToContext(ctx, stickers, out.width, out.height);
+    }
 
     const blob = await new Promise<Blob | null>((resolve) =>
       out.toBlob((b) => resolve(b), 'image/png')
@@ -297,7 +370,11 @@ export function PrintEjectModal({ artifact, onDownload, onClose }: PrintEjectMod
     >
       {/* Top minimal spec readout */}
       <div className="pointer-events-none text-[10px] font-mono tracking-[0.14em] uppercase text-[#7A7A82]">
-        {inkMode ? 'INK MODE // DRAW ON PRINT' : `PRINT READY // ${artifact.width} × ${artifact.height}`}
+        {inkMode
+          ? 'INK MODE // DRAW ON PRINT'
+          : stickerMode
+            ? 'STICKER STUDIO // TAP TO PLACE · DRAG TO MOVE'
+            : `PRINT READY // ${artifact.width} × ${artifact.height}`}
       </div>
 
       {/* Center 3D Ejected Print Stage */}
@@ -339,8 +416,18 @@ export function PrintEjectModal({ artifact, onDownload, onClose }: PrintEjectMod
               }`}
             />
 
-            {/* Dynamic specular paper sheen tracking tilt (subtle & hidden during drawing) */}
-            {!inkMode && (
+            {/* Curated Couple & Darkroom Vector Sticker Layer */}
+            <StickerLayer
+              stickers={stickers}
+              selectedUid={selectedStickerUid}
+              editing={stickerMode}
+              onSelect={setSelectedStickerUid}
+              onChange={handleUpdateSticker}
+              onDelete={handleDeleteSticker}
+            />
+
+            {/* Dynamic specular paper sheen tracking tilt (hidden while editing INK or STICKERS) */}
+            {!tiltPaused && (
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 mix-blend-screen"
@@ -355,11 +442,23 @@ export function PrintEjectModal({ artifact, onDownload, onClose }: PrintEjectMod
         </div>
       </div>
 
-      {/* Bottom Pen Bar (when INK ON) + Minimal Action Bar + Console Printer Slot */}
+      {/* Bottom Pen / Sticker Tray + Minimal Action Bar + Console Printer Slot */}
       <div
-        className="flex flex-col items-center gap-3 shrink-0"
+        className="w-full flex flex-col items-center gap-3 shrink-0"
         onClick={(e) => e.stopPropagation()}
       >
+        {stickerMode && (
+          <StickerTray
+            onAddSticker={handleAddSticker}
+            hasStickers={stickers.length > 0}
+            onClearStickers={() => {
+              setStickers([]);
+              setSelectedStickerUid(null);
+              onStickersChange?.([]);
+            }}
+          />
+        )}
+
         {inkMode && (
           <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-[#141416] border border-white/[0.12]">
             <div className="flex items-center gap-2">
@@ -426,11 +525,13 @@ export function PrintEjectModal({ artifact, onDownload, onClose }: PrintEjectMod
           </div>
         )}
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap justify-center">
           <button
             type="button"
             onClick={() => {
               soundEngine.playTick();
+              setStickerMode(false);
+              setSelectedStickerUid(null);
               setInkMode((prev) => !prev);
             }}
             className={`h-9 px-3.5 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.14em] uppercase transition-colors cursor-pointer ${
@@ -445,6 +546,30 @@ export function PrintEjectModal({ artifact, onDownload, onClose }: PrintEjectMod
               className={inkMode ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
             />
             <span>INK</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playTick();
+              setInkMode(false);
+              setStickerMode((prev) => {
+                if (prev) setSelectedStickerUid(null);
+                return !prev;
+              });
+            }}
+            className={`h-9 px-3.5 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.14em] uppercase transition-colors cursor-pointer ${
+              stickerMode
+                ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED] hover:border-white/[0.28]'
+            }`}
+          >
+            <Sparkles
+              size={11}
+              strokeWidth={1.5}
+              className={stickerMode ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
+            />
+            <span>STICKERS</span>
           </button>
 
           <button

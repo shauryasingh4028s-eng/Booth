@@ -11,6 +11,8 @@ import {
   Eye,
   EyeOff,
   LogOut,
+  Trash2,
+  Sticker,
 } from 'lucide-react';
 import { generateRoomCode, normalizeRoomCode } from '../lib/duoSignaling';
 import type { UseDuoSessionReturn } from '../lib/useDuoSession';
@@ -20,6 +22,7 @@ import type { FrameOptions } from '../frames/types';
 import { BoothWebGLRenderer } from '../engine/webglRenderer';
 import { renderFilteredFrame } from '../engine/exportPipeline';
 import { soundEngine } from '../audio/soundEngine';
+import { StickerLayer, StickerTray, type PlacedSticker } from './StickerLayer';
 
 interface DuoViewfinderProps {
   session: UseDuoSessionReturn;
@@ -44,6 +47,8 @@ export function DuoViewfinder({
   const [copied, setCopied] = useState(false);
   const [ringLight, setRingLight] = useState(false);
   const [showReview, setShowReview] = useState(false);
+  const [stickerMode, setStickerMode] = useState(false);
+  const [selectedStickerUid, setSelectedStickerUid] = useState<string | null>(null);
 
   const localVideoElRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoElRef = useRef<HTMLVideoElement | null>(null);
@@ -62,12 +67,14 @@ export function DuoViewfinder({
     }
   }, [session.isComplete]);
 
-  // Reset review toggle when leaving room
+  // Reset review & sticker editing when leaving room or discarding
   useEffect(() => {
-    if (session.phase === 'lobby') {
+    if (session.phase === 'lobby' || !session.isComplete) {
       setShowReview(false);
+      setStickerMode(false);
+      setSelectedStickerUid(null);
     }
-  }, [session.phase]);
+  }, [session.phase, session.isComplete]);
 
   // Bind MediaStreams to hidden video elements for WebGL2 sampling
   useEffect(() => {
@@ -144,6 +151,7 @@ export function DuoViewfinder({
     renderDuoStripToCanvas(
       rendererRef.current,
       session.rows,
+      session.shotCount,
       duoLayout,
       activeFilter,
       controls,
@@ -151,7 +159,7 @@ export function DuoViewfinder({
       reviewCanvasRef.current,
       960
     );
-  }, [showReview, session.rows, duoLayout, activeFilter, controls, frameOptions, rendererRef]);
+  }, [showReview, session.rows, session.shotCount, duoLayout, activeFilter, controls, frameOptions, rendererRef]);
 
   const buildInviteUrl = (code: string) => {
     const url = new URL(window.location.href);
@@ -212,6 +220,34 @@ export function DuoViewfinder({
     url.searchParams.delete('duo');
     window.history.replaceState({}, '', url.toString());
     await session.leaveRoom();
+  };
+
+  const handleAddDuoSticker = (stickerId: string, defaultScale = 0.18) => {
+    const uid = `stk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const offsetX = (Math.random() - 0.5) * 0.1;
+    const offsetY = (Math.random() - 0.5) * 0.1;
+    const rot = Math.round((Math.random() - 0.5) * 10);
+    const item: PlacedSticker = {
+      uid,
+      stickerId,
+      x: 0.5 + offsetX,
+      y: 0.5 + offsetY,
+      scale: defaultScale,
+      rotation: rot,
+    };
+    session.setStickers((prev) => [...prev, item]);
+    setSelectedStickerUid(uid);
+  };
+
+  const handleUpdateDuoSticker = (uid: string, patch: Partial<PlacedSticker>) => {
+    session.setStickers((prev) =>
+      prev.map((s) => (s.uid === uid ? { ...s, ...patch } : s))
+    );
+  };
+
+  const handleDeleteDuoSticker = (uid: string) => {
+    session.setStickers((prev) => prev.filter((s) => s.uid !== uid));
+    setSelectedStickerUid((prev) => (prev === uid ? null : prev));
   };
 
   const isSurpriseHidden = session.shootMode === 'surprise' && !showReview;
@@ -419,6 +455,25 @@ export function DuoViewfinder({
               })}
             </div>
 
+            {/* 4-SHOT | 1-SHOT toggle */}
+            <div className="flex items-center bg-[#141416] border border-white/[0.08] rounded-[4px] p-0.5">
+              {([4, 1] as const).map((cnt) => {
+                const active = session.shotCount === cnt;
+                return (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => session.setShotCount(cnt)}
+                    className={`px-2 py-0.5 text-[9px] font-mono tracking-[0.1em] uppercase rounded-[2px] cursor-pointer whitespace-nowrap ${
+                      active ? 'bg-[#FF4D00] text-[#0B0B0C]' : 'text-[#7A7A82] hover:text-[#F2F1ED]'
+                    }`}
+                  >
+                    {cnt}-SHOT
+                  </button>
+                );
+              })}
+            </div>
+
             {/* SPLIT 4-CUT | STORY DUO toggle */}
             <div className="flex items-center bg-[#141416] border border-white/[0.08] rounded-[4px] p-0.5">
               {([
@@ -471,26 +526,86 @@ export function DuoViewfinder({
           {/* Stage content */}
           {showReview ? (
             <div className="relative flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-2">
-              <canvas
-                ref={reviewCanvasRef}
-                className="max-h-full max-w-full w-auto h-auto object-contain rounded-[2px] shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
-              />
-              {/* Single-row Retake pills */}
-              <div className="flex items-center gap-1.5">
-                {[0, 1, 2, 3].map((r) => (
+              <div className="relative flex-1 min-h-0 flex items-center justify-center max-w-full">
+                <div className="relative inline-flex items-center justify-center max-h-full max-w-full">
+                  <canvas
+                    ref={reviewCanvasRef}
+                    className="max-h-full max-w-full w-auto h-auto object-contain rounded-[2px] shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+                  />
+                  <StickerLayer
+                    stickers={session.stickers}
+                    selectedUid={selectedStickerUid}
+                    editing={stickerMode}
+                    onSelect={setSelectedStickerUid}
+                    onChange={handleUpdateDuoSticker}
+                    onDelete={handleDeleteDuoSticker}
+                  />
+                </div>
+              </div>
+
+              {stickerMode && (
+                <StickerTray
+                  onAddSticker={handleAddDuoSticker}
+                  hasStickers={session.stickers.length > 0}
+                  onClearStickers={() => {
+                    session.setStickers([]);
+                    setSelectedStickerUid(null);
+                  }}
+                />
+              )}
+
+              {/* Post-shoot DUO review bar: STICKERS + R1..R4 + DISCARD */}
+              <div className="flex items-center gap-1.5 flex-wrap justify-center shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playTick();
+                    setStickerMode((prev) => {
+                      if (prev) setSelectedStickerUid(null);
+                      return !prev;
+                    });
+                  }}
+                  className={`h-7 px-2.5 flex items-center gap-1 rounded-[3px] border text-[9px] font-mono tracking-[0.1em] uppercase transition-colors cursor-pointer ${
+                    stickerMode
+                      ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                      : 'border-white/[0.14] bg-[#141416]/90 text-[#F2F1ED] hover:border-[#FF4D00]'
+                  }`}
+                >
+                  <Sticker
+                    size={11}
+                    strokeWidth={1.5}
+                    className={stickerMode ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
+                  />
+                  <span>STICKERS</span>
+                </button>
+
+                {Array.from({ length: session.shotCount }).map((_, r) => (
                   <button
                     key={r}
                     type="button"
                     onClick={() => {
                       setShowReview(false);
+                      setStickerMode(false);
                       session.triggerRetakeRow(r);
                     }}
-                    className="h-6 px-2 flex items-center gap-1 rounded-[3px] border border-white/[0.14] bg-[#141416]/90 text-[9px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#FF4D00] hover:border-[#FF4D00] cursor-pointer"
+                    className="h-7 px-2 flex items-center gap-1 rounded-[3px] border border-white/[0.14] bg-[#141416]/90 text-[9px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#FF4D00] hover:border-[#FF4D00] cursor-pointer"
                   >
                     <RotateCcw size={10} strokeWidth={1.5} />
                     <span>R{r + 1}</span>
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowReview(false);
+                    setStickerMode(false);
+                    session.discardSession();
+                  }}
+                  className="h-7 px-2.5 flex items-center gap-1 rounded-[3px] border border-white/[0.14] bg-[#141416]/90 text-[9px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#FF4D00] hover:border-[#FF4D00] transition-colors cursor-pointer"
+                >
+                  <Trash2 size={12} strokeWidth={1.5} />
+                  <span>DISCARD</span>
+                </button>
               </div>
             </div>
           ) : (
@@ -508,18 +623,24 @@ export function DuoViewfinder({
                   </span>
                 </div>
 
-                {/* Right: Remote Partner Camera */}
+                {/* Right: Remote Partner Camera (un-mirrored scaleX(1) for facing half-hearts) */}
                 <div className="relative w-full h-full bg-[#141416] overflow-hidden">
                   <canvas
                     ref={remoteCanvasRef}
                     className={`w-full h-full object-cover transition-opacity ${
-                      isSurpriseHidden ? 'opacity-20 blur-xl' : 'opacity-100'
+                      isSurpriseHidden ? 'opacity-0' : 'opacity-100'
                     }`}
                   />
                   {isSurpriseHidden && (
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#0B0B0C]/45 backdrop-blur-md px-4 text-center">
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#111113] backdrop-blur-md px-4 text-center">
                       <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-[#F2F1ED]/85">
-                        SURPRISE MODE · HIDDEN UNTIL REVEAL
+                        PARTNER CAMERA HIDDEN · SURPRISE MODE
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[3px] border border-white/[0.1] bg-[#0B0B0C] text-[9px] font-mono tracking-[0.12em] uppercase text-[#FF4D00] tabular-nums">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00] led-pulse" />
+                        {session.partnerProgress.ready
+                          ? 'PARTNER: READY'
+                          : `PARTNER: SHOOTING ${session.partnerProgress.count}/${session.shotCount}`}
                       </span>
                     </div>
                   )}
@@ -527,6 +648,15 @@ export function DuoViewfinder({
                     PARTNER
                   </span>
                 </div>
+
+                {/* Waiting for partner overlay when local user finishes SURPRISE shots */}
+                {session.shootMode === 'surprise' &&
+                  session.localSurpriseReady &&
+                  !session.isRevealed && (
+                    <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 px-3 py-1 rounded-[3px] bg-[#141416]/95 border border-[#FF4D00]/60 text-[9px] font-mono tracking-[0.14em] uppercase text-[#F2F1ED] z-20 whitespace-nowrap">
+                      WAITING FOR PARTNER TO FINISH...
+                    </div>
+                  )}
 
                 {/* Countdown Overlay */}
                 {session.countdown !== null && (
@@ -568,15 +698,21 @@ export function DuoViewfinder({
                 <button
                   type="button"
                   onClick={session.triggerShutter}
-                  disabled={session.isBusy}
+                  disabled={
+                    session.isBusy ||
+                    (session.shootMode === 'surprise' && session.localSurpriseReady)
+                  }
                   aria-label="Duo synced shutter"
                   className={`relative w-16 h-16 md:w-14 md:h-14 rounded-full border-2 border-[#F2F1ED] bg-[#141416]/60 p-1 flex items-center justify-center transition-transform cursor-pointer ${
-                    session.isBusy ? 'opacity-50 cursor-not-allowed' : 'hover:scale-105 active:scale-95'
+                    session.isBusy ||
+                    (session.shootMode === 'surprise' && session.localSurpriseReady)
+                      ? 'opacity-50 cursor-not-allowed'
+                      : 'hover:scale-105 active:scale-95'
                   }`}
                 >
                   <span className="w-full h-full rounded-full bg-[#FF4D00] flex items-center justify-center">
                     <span className="text-[11px] font-mono font-semibold text-[#0B0B0C] tabular-nums">
-                      {session.capturedCount}/4
+                      {session.capturedCount}/{session.shotCount}
                     </span>
                   </span>
                 </button>

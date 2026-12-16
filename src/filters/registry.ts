@@ -10,8 +10,21 @@ export const FILTER_CATEGORIES: FilterCategory[] = [
 
 export const FILTERS: FilterDefinition[] = [
   // ═══════════════════════════════════════════════════════════════════════════
-  // 01 NIGHT (6 effects)
+  // 01 NIGHT (RAW + 6 effects)
   // ═══════════════════════════════════════════════════════════════════════════
+  {
+    id: 'raw',
+    name: 'RAW',
+    code: '00',
+    category: 'night',
+    swatch: ['#1E1E22', '#D8D6D0'],
+    defaults: { intensity: 0, grain: 0, glow: 0 },
+    params: {
+      exposure: 0,
+      contrast: 1,
+      saturation: 1,
+    },
+  },
   {
     id: 'night-flash',
     name: 'Flash',

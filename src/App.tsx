@@ -77,27 +77,36 @@ export function App() {
   const duoSession = useDuoSession(sourceMode === 'duo');
   const deepLinkJoinedRef = useRef(false);
 
-  // Deep link auto-join when loaded with ?duo=XXXX
+  // Deep link auto-join when loaded with ?duo=XXXX (runs cleanly after DUO mode activates)
+  const pendingDeepLinkRef = useRef<string | null>(null);
   useEffect(() => {
     if (deepLinkJoinedRef.current) return;
     const params = new URLSearchParams(window.location.search);
     const duoCode = normalizeRoomCode(params.get('duo') || '');
     if (duoCode.length === 4) {
       deepLinkJoinedRef.current = true;
+      pendingDeepLinkRef.current = duoCode;
       setSourceMode('duo');
-      setTimeout(() => {
-        duoSession.joinRoom(duoCode);
-      }, 80);
     }
-  }, [duoSession]);
+  }, []);
+
+  const joinDuoRoom = duoSession.joinRoom;
+  useEffect(() => {
+    if (sourceMode === 'duo' && pendingDeepLinkRef.current) {
+      const code = pendingDeepLinkRef.current;
+      pendingDeepLinkRef.current = null;
+      joinDuoRoom(code, false);
+    }
+  }, [sourceMode, joinDuoRoom]);
 
   // Track pasted object URLs for clean revocation
   const objectUrlsRef = useRef<string[]>([]);
   const toastTimerRef = useRef<number | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Upload sources (array of 1..4 photos; slot 0 is primary)
+  // Upload / camera-captured sources (array of 1..4 photos; slot 0 is primary)
   const [sources, setSources] = useState<LoadedSource[]>([]);
+  const [sourcesOrigin, setSourcesOrigin] = useState<'upload' | 'camera'>('upload');
   // Bundled local sample portrait used strictly as default thumbnail preview before upload
   const [sampleThumbSource, setSampleThumbSource] = useState<LoadedSource | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -366,6 +375,7 @@ export function App() {
         });
         setActiveSlotIndex(null);
       } else {
+        setSourcesOrigin('upload');
         setSources(loaded);
       }
     },
@@ -428,6 +438,7 @@ export function App() {
           });
           setActiveSlotIndex(null);
         } else {
+          setSourcesOrigin('upload');
           setSources([loaded]);
         }
 
@@ -448,6 +459,7 @@ export function App() {
   const handleLoadSample = useCallback(async () => {
     soundEngine.playTick();
     const sample = await loadSamplePhoto();
+    setSourcesOrigin('upload');
     setSources([sample]);
   }, []);
 
@@ -806,6 +818,7 @@ export function App() {
         const base = manualBurstShots.length >= totalShots ? [] : manualBurstShots;
         const nextShots = [...base, frame];
         if (nextShots.length >= totalShots) {
+          setSourcesOrigin('camera');
           setSources(nextShots);
           setManualBurstShots([]);
           setSourceMode('upload');
@@ -832,6 +845,7 @@ export function App() {
       }
       setBurstIndex(null);
       if (captured.length > 0) {
+        setSourcesOrigin('camera');
         setSources(captured);
         setSourceMode('upload');
       }
@@ -843,6 +857,7 @@ export function App() {
       triggerFlash();
       const frame = captureRawVideoFrame();
       if (frame) {
+        setSourcesOrigin('camera');
         setSources([frame]);
         setSourceMode('upload');
       }
@@ -872,6 +887,7 @@ export function App() {
         try {
           const artifact = await renderDuoExportArtifact(
             duoSession.rows,
+            duoSession.shotCount,
             duoLayout,
             activeFilter,
             controls,
@@ -932,6 +948,7 @@ export function App() {
     sourceMode,
     duoSession.isComplete,
     duoSession.rows,
+    duoSession.shotCount,
     duoLayout,
     captureRawVideoFrame,
     activeFilter,
@@ -956,6 +973,59 @@ export function App() {
     },
     [ejectArtifact]
   );
+
+  const canDiscardCamera =
+    sourceMode === 'duo'
+      ? duoSession.capturedCount > 0
+      : sourceMode === 'camera'
+        ? manualBurstShots.length > 0
+        : sourcesOrigin === 'camera' && sources.length > 0;
+
+  const handleDiscardCamera = useCallback(() => {
+    if (!canDiscardCamera) return;
+    // Close PrintEjectModal cleanly if open (also clears any INK strokes)
+    setEjectArtifact((prev) => {
+      if (prev) URL.revokeObjectURL(prev.objectUrl);
+      return null;
+    });
+
+    if (sourceMode === 'duo') {
+      duoSession.discardSession();
+      return;
+    }
+
+    soundEngine.playTick();
+    setManualBurstShots([]);
+    setRetakeSlotIndex(null);
+    if (sourceMode === 'upload' && sourcesOrigin === 'camera') {
+      setSources([]);
+      setSourcesOrigin('upload');
+      setSourceMode('camera');
+    }
+  }, [canDiscardCamera, sourceMode, sourcesOrigin, duoSession]);
+
+  // Delete / Backspace triggers DISCARD when camera captures exist (ignored in inputs & INK modal)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      if (ejectArtifact !== null) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (canDiscardCamera) {
+        e.preventDefault();
+        handleDiscardCamera();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canDiscardCamera, ejectArtifact, handleDiscardCamera]);
 
   const canSave =
     sourceMode === 'duo'
@@ -984,6 +1054,8 @@ export function App() {
         onSave={handleSave}
         canSave={canSave}
         isSaving={isSaving}
+        canDiscard={canDiscardCamera}
+        onDiscard={handleDiscardCamera}
       />
 
       {sourceMode === 'duo' ? (
@@ -1042,6 +1114,13 @@ export function App() {
           activeSlotIndex={activeSlotIndex}
           onRequestSlotReplace={setActiveSlotIndex}
           onRetakeSlot={handleRetakeSlot}
+          onDiscardStrip={() => {
+            soundEngine.playTick();
+            objectUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+            objectUrlsRef.current = [];
+            setSources([]);
+            setManualBurstShots([]);
+          }}
         />
       )}
 
@@ -1065,6 +1144,8 @@ export function App() {
       />
       <PrintEjectModal
         artifact={ejectArtifact}
+        initialStickers={sourceMode === 'duo' ? duoSession.stickers : undefined}
+        onStickersChange={sourceMode === 'duo' ? duoSession.setStickers : undefined}
         onDownload={handleDownloadArtifact}
         onClose={handleCloseEject}
       />

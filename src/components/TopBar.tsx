@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX, Shuffle, Download, X, Users } from 'lucide-react';
+import { Volume2, VolumeX, Shuffle, Download, X, Users, Trash2 } from 'lucide-react';
 import { BOOTH_FRAMES } from '../frames/registry';
 import type { BoothFrameId } from '../frames/types';
 
@@ -145,6 +145,8 @@ interface TopBarProps {
   onSave: () => void;
   canSave: boolean;
   isSaving: boolean;
+  canDiscard?: boolean;
+  onDiscard?: () => void;
 }
 
 export function TopBar({
@@ -158,6 +160,8 @@ export function TopBar({
   onSave,
   canSave,
   isSaving,
+  canDiscard = false,
+  onDiscard,
 }: TopBarProps) {
   return (
     <div className="shrink-0 w-full bg-[#141416] border-b border-white/[0.08] select-none z-20">
@@ -250,6 +254,18 @@ export function TopBar({
             <Shuffle size={13} strokeWidth={1.5} />
             <span className="hidden lg:inline">SHUFFLE</span>
           </button>
+
+          {canDiscard && onDiscard && (
+            <button
+              type="button"
+              onClick={onDiscard}
+              aria-label="Discard captured photos"
+              className="h-8 px-3 py-1.5 flex items-center gap-1.5 rounded-[4px] bg-[#141416] border border-white/[0.08] text-[#7A7A82] hover:border-[#FF4D00] hover:text-[#FF4D00] transition-colors font-mono text-[11px] tracking-wider uppercase cursor-pointer"
+            >
+              <Trash2 size={11} strokeWidth={1.5} />
+              <span className="hidden sm:inline">DISCARD</span>
+            </button>
+          )}
 
           <button
             type="button"

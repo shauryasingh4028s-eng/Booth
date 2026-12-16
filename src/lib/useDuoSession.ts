@@ -5,11 +5,13 @@ import {
   normalizeRoomCode,
   type CountdownPayload,
   type DuoShootMode,
+  type DuoShotCount,
   type DuoSignalEvent,
   type DuoSignalingHandle,
   type DuoTimerSeconds,
 } from './duoSignaling';
 import { soundEngine } from '../audio/soundEngine';
+import type { PlacedSticker } from '../components/StickerLayer';
 
 export interface DuoCapturedFrame {
   canvas: HTMLCanvasElement;
@@ -20,6 +22,12 @@ export interface DuoCapturedFrame {
 export interface DuoRow {
   local: DuoCapturedFrame | null;
   remote: DuoCapturedFrame | null;
+}
+
+export interface PartnerSurpriseProgress {
+  count: number;
+  total: number;
+  ready: boolean;
 }
 
 export type DuoPhase =
@@ -35,7 +43,7 @@ const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun1.l.google.com:19302' },
 ];
 
-const CHUNK_SIZE = 16 * 1024; // 16KB safe SCTP payload chunk size
+const CHUNK_SIZE = 16 * 1024;
 
 interface ChunkMeta {
   kind: 'frame-meta';
@@ -104,7 +112,6 @@ function createSyntheticTestStream(): { stream: MediaStream; stop: () => void } 
     ctx.fillStyle = '#0F0F12';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle moving darkroom scanline
     const scanY = (frame * 2.4) % h;
     const grad = ctx.createLinearGradient(0, scanY - 40, 0, scanY + 40);
     grad.addColorStop(0, 'rgba(255, 77, 0, 0)');
@@ -113,7 +120,6 @@ function createSyntheticTestStream(): { stream: MediaStream; stop: () => void } 
     ctx.fillStyle = grad;
     ctx.fillRect(0, scanY - 40, w, 80);
 
-    // Corner reticles
     ctx.strokeStyle = 'rgba(255,255,255,0.22)';
     ctx.lineWidth = 2;
     const m = 28;
@@ -125,7 +131,6 @@ function createSyntheticTestStream(): { stream: MediaStream; stop: () => void } 
     ctx.moveTo(w - m - rl, h - m); ctx.lineTo(w - m, h - m); ctx.lineTo(w - m, h - m - rl);
     ctx.stroke();
 
-    // Pulsing Signal Orange LED + status text
     const pulse = 0.55 + 0.45 * Math.sin(frame * 0.12);
     ctx.fillStyle = `rgba(255, 77, 0, ${pulse.toFixed(2)})`;
     ctx.beginPath();
@@ -167,6 +172,8 @@ export interface UseDuoSessionReturn {
   remoteStream: MediaStream | null;
   shootMode: DuoShootMode;
   setShootMode: (mode: DuoShootMode) => void;
+  shotCount: DuoShotCount;
+  setShotCount: (count: DuoShotCount) => void;
   timerSeconds: DuoTimerSeconds;
   cycleTimer: () => void;
   countdown: number | null;
@@ -175,10 +182,18 @@ export interface UseDuoSessionReturn {
   rows: DuoRow[];
   capturedCount: number;
   isComplete: boolean;
+  isRevealed: boolean;
   isBusy: boolean;
+  localSurpriseReady: boolean;
+  partnerProgress: PartnerSurpriseProgress;
+  stickers: PlacedSticker[];
+  setStickers: (
+    next: PlacedSticker[] | ((prev: PlacedSticker[]) => PlacedSticker[])
+  ) => void;
   joinRoom: (code: string, isHost?: boolean) => Promise<void>;
   retryConnection: () => Promise<void>;
   leaveRoom: () => Promise<void>;
+  discardSession: () => void;
   triggerShutter: () => void;
   triggerRetakeRow: (row: number) => void;
 }
@@ -190,12 +205,21 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [shootMode, setShootModeState] = useState<DuoShootMode>('live');
+  const [shotCount, setShotCountState] = useState<DuoShotCount>(4);
   const [timerSeconds, setTimerSeconds] = useState<DuoTimerSeconds>(0);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [activeRow, setActiveRow] = useState<number | null>(null);
   const [showFlash, setShowFlash] = useState(false);
   const [rows, setRows] = useState<DuoRow[]>(() => createEmptyRows());
   const [isBusy, setIsBusy] = useState(false);
+  const [localSurpriseReady, setLocalSurpriseReady] = useState(false);
+  const [surpriseRevealed, setSurpriseRevealed] = useState(false);
+  const [partnerProgress, setPartnerProgress] = useState<PartnerSurpriseProgress>({
+    count: 0,
+    total: 4,
+    ready: false,
+  });
+  const [stickers, setStickersState] = useState<PlacedSticker[]>([]);
 
   const signalRef = useRef<DuoSignalingHandle | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
@@ -211,8 +235,43 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
   const assembliesRef = useRef<Map<string, IncomingAssembly>>(new Map());
   const lastMetaIdRef = useRef<string | null>(null);
   const activeRunRef = useRef(false);
+  const joinGenRef = useRef(0);
+  const localMaskRef = useRef<[boolean, boolean, boolean, boolean]>([false, false, false, false]);
+
+  // Refs for latest state inside async callbacks
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
+  const shootModeRef = useRef(shootMode);
+  shootModeRef.current = shootMode;
+  const shotCountRef = useRef(shotCount);
+  shotCountRef.current = shotCount;
+  const localReadyRef = useRef(localSurpriseReady);
+  localReadyRef.current = localSurpriseReady;
+  const partnerProgressRef = useRef(partnerProgress);
+  partnerProgressRef.current = partnerProgress;
+
+  // Hidden buffer for SURPRISE mode incoming partner frames (never shown until BOTH are ready)
+  const pendingRemoteRef = useRef<Array<DuoCapturedFrame | null>>([null, null, null, null]);
+  // Outgoing raw un-mirrored JPEG blobs for SURPRISE mode (sent only once local user finishes)
+  const pendingLocalBlobsRef = useRef<Array<Blob | null>>([null, null, null, null]);
+
+  const resetCaptureProgress = useCallback((nextTotal?: DuoShotCount) => {
+    const total = nextTotal ?? shotCountRef.current;
+    activeRunRef.current = false;
+    localMaskRef.current = [false, false, false, false];
+    localReadyRef.current = false;
+    partnerProgressRef.current = { count: 0, total, ready: false };
+    setCountdown(null);
+    setActiveRow(null);
+    setIsBusy(false);
+    setRows(createEmptyRows());
+    setStickersState([]);
+    setLocalSurpriseReady(false);
+    setSurpriseRevealed(false);
+    setPartnerProgress({ count: 0, total, ready: false });
+    pendingRemoteRef.current = [null, null, null, null];
+    pendingLocalBlobsRef.current = [null, null, null, null];
+  }, []);
 
   const clearTimers = useCallback(() => {
     if (readyRetryTimerRef.current !== null) {
@@ -257,7 +316,7 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
   }, []);
 
   const leaveRoom = useCallback(async () => {
-    activeRunRef.current = false;
+    joinGenRef.current += 1;
     clearTimers();
     stopPeerConnection();
     stopLocalMedia();
@@ -268,14 +327,10 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     }
     setRoomCode(null);
     setError(null);
-    setCountdown(null);
-    setActiveRow(null);
-    setIsBusy(false);
-    setRows(createEmptyRows());
+    resetCaptureProgress();
     setPhase('lobby');
-  }, [clearTimers, stopPeerConnection, stopLocalMedia]);
+  }, [clearTimers, stopPeerConnection, stopLocalMedia, resetCaptureProgress]);
 
-  // Clean up everything when leaving DUO mode or unmounting
   useEffect(() => {
     if (!active) {
       leaveRoom();
@@ -285,6 +340,27 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
+
+  // Check if SURPRISE mode can reveal simultaneously
+  const trySurpriseReveal = useCallback(() => {
+    if (shootModeRef.current !== 'surprise') return;
+    if (!localReadyRef.current || !partnerProgressRef.current.ready) return;
+
+    const total = shotCountRef.current;
+    const remoteBuf = pendingRemoteRef.current;
+    const allRemoteArrived = Array.from({ length: total }).every((_, i) => remoteBuf[i] !== null);
+    if (!allRemoteArrived) return;
+
+    setRows((prev) => {
+      const next = prev.map((r) => ({ ...r }));
+      for (let i = 0; i < total; i++) {
+        next[i].remote = remoteBuf[i];
+      }
+      return next;
+    });
+    setSurpriseRevealed(true);
+    soundEngine.playPrint();
+  }, []);
 
   const sendFrameOverDataChannel = useCallback(async (row: number, blob: Blob) => {
     const dc = dcRef.current;
@@ -306,11 +382,9 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
       const start = i * CHUNK_SIZE;
       const end = Math.min(buffer.byteLength, start + CHUNK_SIZE);
       const chunk = buffer.slice(start, end);
-      // Small header: 4-byte uint32 chunk index + payload bytes
       const packet = new Uint8Array(4 + chunk.byteLength);
       new DataView(packet.buffer).setUint32(0, i);
       packet.set(chunk, 4);
-      // Wait briefly if buffer is full
       while (dc.bufferedAmount > 512 * 1024 && dc.readyState === 'open') {
         await sleep(12);
       }
@@ -319,101 +393,158 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     }
   }, []);
 
-  const handleDataChannelMessage = useCallback(async (ev: MessageEvent) => {
-    if (typeof ev.data === 'string') {
-      try {
-        const meta = JSON.parse(ev.data) as ChunkMeta;
-        if (meta.kind === 'frame-meta') {
-          lastMetaIdRef.current = meta.id;
-          assembliesRef.current.set(meta.id, {
-            row: meta.row,
-            totalChunks: meta.totalChunks,
-            mimeType: meta.mimeType,
-            received: 0,
-            chunks: new Array(meta.totalChunks).fill(null),
-          });
-        }
-      } catch {
-        // ignore malformed metadata
-      }
-      return;
-    }
-
-    const activeId = lastMetaIdRef.current;
-    if (!activeId) return;
-    const assembly = assembliesRef.current.get(activeId);
-    if (!assembly) return;
-
-    const bytes = new Uint8Array(ev.data as ArrayBuffer);
-    if (bytes.byteLength < 4) return;
-    const chunkIndex = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0);
-    const payload = bytes.slice(4);
-
-    if (chunkIndex < assembly.totalChunks && assembly.chunks[chunkIndex] === null) {
-      assembly.chunks[chunkIndex] = payload;
-      assembly.received += 1;
-    }
-
-    if (assembly.received >= assembly.totalChunks) {
-      assembliesRef.current.delete(activeId);
-      const parts = assembly.chunks.filter((c): c is Uint8Array => c !== null);
-      const totalLen = parts.reduce((sum, p) => sum + p.byteLength, 0);
-      const merged = new Uint8Array(totalLen);
-      let offset = 0;
-      for (const p of parts) {
-        merged.set(p, offset);
-        offset += p.byteLength;
-      }
-      const blob = new Blob([merged], { type: assembly.mimeType });
-      try {
-        const frame = await blobToCapturedFrame(blob);
-        setRows((prev) => {
-          const next = prev.map((r) => ({ ...r }));
-          if (assembly.row >= 0 && assembly.row < 4) {
-            next[assembly.row].remote = frame;
+  const handleDataChannelMessage = useCallback(
+    async (ev: MessageEvent) => {
+      if (typeof ev.data === 'string') {
+        try {
+          const msg = JSON.parse(ev.data) as
+            | ChunkMeta
+            | { type: 'stickers-sync'; stickers: PlacedSticker[] };
+          if ('type' in msg && msg.type === 'stickers-sync' && Array.isArray(msg.stickers)) {
+            setStickersState(msg.stickers);
+            return;
           }
-          return next;
-        });
-      } catch {
-        // ignore decode error
+          if ('kind' in msg && msg.kind === 'frame-meta') {
+            lastMetaIdRef.current = msg.id;
+            assembliesRef.current.set(msg.id, {
+              row: msg.row,
+              totalChunks: msg.totalChunks,
+              mimeType: msg.mimeType,
+              received: 0,
+              chunks: new Array(msg.totalChunks).fill(null),
+            });
+          }
+        } catch {
+          // ignore
+        }
+        return;
       }
-    }
-  }, []);
 
-  const captureLocalFrame = useCallback(async (row: number) => {
-    const video = localVideoRef.current;
-    if (!video || video.readyState < 2) return;
-    const vw = video.videoWidth || 1280;
-    const vh = video.videoHeight || 960;
-    const canvas = document.createElement('canvas');
-    canvas.width = vw;
-    canvas.height = vh;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    // Mirror local camera horizontally for natural selfie framing
-    ctx.translate(vw, 0);
-    ctx.scale(-1, 1);
-    ctx.drawImage(video, 0, 0, vw, vh);
+      const activeId = lastMetaIdRef.current;
+      if (!activeId) return;
+      const assembly = assembliesRef.current.get(activeId);
+      if (!assembly) return;
 
-    const localCaptured: DuoCapturedFrame = { canvas, width: vw, height: vh };
-    setRows((prev) => {
-      const next = prev.map((r) => ({ ...r }));
+      const bytes = new Uint8Array(ev.data as ArrayBuffer);
+      if (bytes.byteLength < 4) return;
+      const chunkIndex = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0);
+      const payload = bytes.slice(4);
+
+      if (chunkIndex < assembly.totalChunks && assembly.chunks[chunkIndex] === null) {
+        assembly.chunks[chunkIndex] = payload;
+        assembly.received += 1;
+      }
+
+      if (assembly.received >= assembly.totalChunks) {
+        assembliesRef.current.delete(activeId);
+        const parts = assembly.chunks.filter((c): c is Uint8Array => c !== null);
+        const totalLen = parts.reduce((sum, p) => sum + p.byteLength, 0);
+        const merged = new Uint8Array(totalLen);
+        let offset = 0;
+        for (const p of parts) {
+          merged.set(p, offset);
+          offset += p.byteLength;
+        }
+        const blob = new Blob([merged], { type: assembly.mimeType });
+        try {
+          const frame = await blobToCapturedFrame(blob);
+          if (shootModeRef.current === 'surprise') {
+            // Buffer secretly until BOTH peers are ready
+            pendingRemoteRef.current[assembly.row] = frame;
+            trySurpriseReveal();
+          } else {
+            setRows((prev) => {
+              const next = prev.map((r) => ({ ...r }));
+              if (assembly.row >= 0 && assembly.row < 4) {
+                next[assembly.row].remote = frame;
+              }
+              return next;
+            });
+          }
+        } catch {
+          // ignore decode error
+        }
+      }
+    },
+    [trySurpriseReveal]
+  );
+
+  // Capture local frame:
+  // - Stores MIRRORED (scaleX(-1)) locally for left slot (half-heart points right)
+  // - Sends UN-MIRRORED (scaleX(1)) raw frame to partner for their right slot (half-heart points left)
+  const captureLocalFrame = useCallback(
+    async (row: number, deferSend: boolean) => {
+      const video = localVideoRef.current;
+      if (!video || video.readyState < 2) return;
+      const vw = video.videoWidth || 1280;
+      const vh = video.videoHeight || 960;
+
+      // Local mirrored copy
+      const localCanvas = document.createElement('canvas');
+      localCanvas.width = vw;
+      localCanvas.height = vh;
+      const lctx = localCanvas.getContext('2d');
+      if (!lctx) return;
+      lctx.translate(vw, 0);
+      lctx.scale(-1, 1);
+      lctx.drawImage(video, 0, 0, vw, vh);
+
+      // Raw un-mirrored copy for partner's right slot (facing half-heart!)
+      const rawCanvas = document.createElement('canvas');
+      rawCanvas.width = vw;
+      rawCanvas.height = vh;
+      const rctx = rawCanvas.getContext('2d');
+      if (!rctx) return;
+      rctx.drawImage(video, 0, 0, vw, vh);
+
+      const localCaptured: DuoCapturedFrame = { canvas: localCanvas, width: vw, height: vh };
       if (row >= 0 && row < 4) {
-        next[row].local = localCaptured;
+        localMaskRef.current[row] = true;
       }
-      return next;
-    });
+      setRows((prev) => {
+        const next = prev.map((r) => ({ ...r }));
+        if (row >= 0 && row < 4) {
+          next[row].local = localCaptured;
+        }
+        return next;
+      });
 
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
-    );
-    if (blob) {
-      await sendFrameOverDataChannel(row, blob);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        rawCanvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
+      );
+      if (!blob) return;
+
+      if (deferSend) {
+        pendingLocalBlobsRef.current[row] = blob;
+      } else {
+        await sendFrameOverDataChannel(row, blob);
+      }
+    },
+    [sendFrameOverDataChannel]
+  );
+
+  // Flush all buffered SURPRISE frames & mark local ready
+  const flushSurpriseFrames = useCallback(async () => {
+    const total = shotCountRef.current;
+    setLocalSurpriseReady(true);
+    localReadyRef.current = true;
+    signalRef.current?.send({
+      type: 'surprise-progress',
+      count: total,
+      total,
+      ready: true,
+    });
+    for (let i = 0; i < total; i++) {
+      const b = pendingLocalBlobsRef.current[i];
+      if (b) {
+        await sendFrameOverDataChannel(i, b);
+      }
     }
-  }, [sendFrameOverDataChannel]);
+    trySurpriseReveal();
+  }, [sendFrameOverDataChannel, trySurpriseReveal]);
 
   const executeCountdownCapture = useCallback(
-    async (payload: CountdownPayload) => {
+    async (payload: CountdownPayload, isSurpriseLocal: boolean) => {
       if (activeRunRef.current) return;
       activeRunRef.current = true;
       setIsBusy(true);
@@ -438,25 +569,58 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
         soundEngine.playShutter();
         setShowFlash(true);
         setTimeout(() => setShowFlash(false), 360);
-        await captureLocalFrame(rowIdx);
+        await captureLocalFrame(rowIdx, isSurpriseLocal);
       };
 
       try {
-        await waitUntil(payload.startAt);
+        if (!isSurpriseLocal) {
+          await waitUntil(payload.startAt);
+        }
+
+        const total = shotCountRef.current;
         if (payload.targetRow === 'all') {
-          for (let r = 0; r < 4; r++) {
+          for (let r = 0; r < total; r++) {
             if (!activeRunRef.current) break;
             setActiveRow(r);
-            await runRowCountdown(r === 0 ? payload.duration : Math.min(payload.duration, 3) as DuoTimerSeconds);
+            await runRowCountdown(
+              r === 0 ? payload.duration : (Math.min(payload.duration, 3) as DuoTimerSeconds)
+            );
             await flashAndSnap(r);
-            if (r < 3 && payload.duration > 0) {
+            if (isSurpriseLocal) {
+              const count = r + 1;
+              if (count < total) {
+                signalRef.current?.send({
+                  type: 'surprise-progress',
+                  count,
+                  total,
+                  ready: false,
+                });
+              }
+            }
+            if (r < total - 1 && payload.duration > 0) {
               await sleep(1600);
             }
+          }
+          if (isSurpriseLocal) {
+            await flushSurpriseFrames();
           }
         } else {
           setActiveRow(payload.targetRow);
           await runRowCountdown(payload.duration);
           await flashAndSnap(payload.targetRow);
+          if (isSurpriseLocal) {
+            const nextCount = localMaskRef.current.slice(0, total).filter(Boolean).length;
+            if (nextCount >= total) {
+              await flushSurpriseFrames();
+            } else {
+              signalRef.current?.send({
+                type: 'surprise-progress',
+                count: nextCount,
+                total,
+                ready: false,
+              });
+            }
+          }
         }
       } finally {
         setCountdown(null);
@@ -465,7 +629,7 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
         activeRunRef.current = false;
       }
     },
-    [captureLocalFrame]
+    [captureLocalFrame, flushSurpriseFrames]
   );
 
   const setupPeerConnection = useCallback(
@@ -552,6 +716,8 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
         return;
       }
 
+      const myGen = ++joinGenRef.current;
+
       clearTimers();
       stopPeerConnection();
       stopLocalMedia();
@@ -560,15 +726,15 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
         signalRef.current = null;
         await prev.leave();
       }
+      if (myGen !== joinGenRef.current) return;
 
       lastRoomRef.current = { code, isHost };
       isHostRef.current = isHost;
       setError(null);
       setPhase('connecting');
       setRoomCode(code);
-      setRows(createEmptyRows());
+      resetCaptureProgress();
 
-      // Acquire video-only local media with graceful locked-camera fallback
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
@@ -580,6 +746,7 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
           audio: false,
         });
       } catch (err) {
+        if (myGen !== joinGenRef.current) return;
         const name = (err as DOMException)?.name || '';
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
           setError('CAMERA ACCESS DENIED');
@@ -595,6 +762,11 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
           setPhase('error');
           return;
         }
+      }
+
+      if (myGen !== joinGenRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
       }
 
       localStreamRef.current = stream;
@@ -630,7 +802,6 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
       };
 
       const startPeerReadyLoop = (sig: DuoSignalingHandle) => {
-        // Emit immediately and repeat every 1500ms until ICE connects
         sig.send({ type: 'peer-ready', peerId: sig.peerId });
         if (readyRetryTimerRef.current !== null) {
           window.clearInterval(readyRetryTimerRef.current);
@@ -671,7 +842,6 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
             return;
           }
           if (peerIds.length === 2 && !pcRef.current && signalRef.current) {
-            // Host role takes priority; if both joined via URL, earliest peer initiates
             const shouldInitiate = isHostRef.current || peerIds[0] === selfId;
             setPhase('connecting');
             startConnectTimeout();
@@ -695,7 +865,6 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
               pc &&
               (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed');
             if (iceUp) return;
-            // Host responds to peer-ready by creating & sending WebRTC offer when stable
             if (isHostRef.current && (!pc || pc.signalingState === 'stable')) {
               setPhase('connecting');
               startConnectTimeout();
@@ -715,8 +884,7 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
             sig.send({ type: 'answer', sdp: answer });
           } else if (event.type === 'answer') {
             const pc = pcRef.current;
-            if (!pc) return;
-            if (pc.signalingState !== 'have-local-offer') return;
+            if (!pc || pc.signalingState !== 'have-local-offer') return;
             await pc.setRemoteDescription(new RTCSessionDescription(event.sdp));
             for (const c of pendingIceRef.current) {
               await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
@@ -731,16 +899,46 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
             await pc.addIceCandidate(new RTCIceCandidate(event.candidate)).catch(() => {});
           } else if (event.type === 'mode-sync') {
             setShootModeState(event.mode);
+            resetCaptureProgress();
+          } else if (event.type === 'duo-config') {
+            if (event.mode !== undefined) {
+              setShootModeState(event.mode);
+              resetCaptureProgress(event.shotCount);
+            }
+            if (event.shotCount !== undefined) {
+              setShotCountState(event.shotCount);
+              resetCaptureProgress(event.shotCount);
+            }
+            if (event.timerSeconds !== undefined) {
+              setTimerSeconds(event.timerSeconds);
+            }
+          } else if (event.type === 'surprise-progress') {
+            const next = {
+              count: event.count,
+              total: event.total,
+              ready: event.ready,
+            };
+            partnerProgressRef.current = next;
+            setPartnerProgress(next);
+            trySurpriseReveal();
           } else if (event.type === 'countdown-start') {
-            executeCountdownCapture(event.payload);
+            // Only LIVE mode executes remote-triggered synchronized countdowns
+            if (shootModeRef.current === 'live') {
+              executeCountdownCapture(event.payload, false);
+            }
           } else if (event.type === 'retake-row') {
-            setRows((prev) => {
-              const next = prev.map((r) => ({ ...r }));
-              if (event.row >= 0 && event.row < 4) {
-                next[event.row] = { local: null, remote: null };
-              }
-              return next;
-            });
+            if (shootModeRef.current === 'live') {
+              setRows((prev) => {
+                const next = prev.map((r) => ({ ...r }));
+                if (event.row >= 0 && event.row < 4) {
+                  next[event.row] = { local: null, remote: null };
+                }
+                return next;
+              });
+            }
+          } else if (event.type === 'duo-discard') {
+            soundEngine.playTick();
+            resetCaptureProgress();
           }
         },
       });
@@ -752,14 +950,25 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
         setPhase('error');
         return;
       }
+      if (myGen !== joinGenRef.current) {
+        await signal.leave();
+        return;
+      }
 
       signalRef.current = signal;
-      // Joining peer broadcasts peer-ready immediately & every 1500ms until ICE connects
       if (!isHost) {
         startPeerReadyLoop(signal);
       }
     },
-    [clearTimers, setupPeerConnection, stopPeerConnection, stopLocalMedia, executeCountdownCapture]
+    [
+      clearTimers,
+      setupPeerConnection,
+      stopPeerConnection,
+      stopLocalMedia,
+      resetCaptureProgress,
+      executeCountdownCapture,
+      trySurpriseReveal,
+    ]
   );
 
   const retryConnection = useCallback(async () => {
@@ -772,23 +981,85 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     await joinRoom(last.code, last.isHost);
   }, [joinRoom]);
 
-  const setShootMode = useCallback((mode: DuoShootMode) => {
-    soundEngine.playTick();
-    setShootModeState(mode);
-    signalRef.current?.send({ type: 'mode-sync', mode });
-  }, []);
+  const setShootMode = useCallback(
+    (mode: DuoShootMode) => {
+      soundEngine.playTick();
+      setShootModeState(mode);
+      resetCaptureProgress();
+      signalRef.current?.send({ type: 'duo-config', mode });
+    },
+    [resetCaptureProgress]
+  );
+
+  const setShotCount = useCallback(
+    (count: DuoShotCount) => {
+      soundEngine.playTick();
+      setShotCountState(count);
+      resetCaptureProgress(count);
+      signalRef.current?.send({ type: 'duo-config', shotCount: count });
+    },
+    [resetCaptureProgress]
+  );
 
   const cycleTimer = useCallback(() => {
     soundEngine.playTick();
-    setTimerSeconds((prev) => (prev === 0 ? 3 : prev === 3 ? 5 : 0));
+    setTimerSeconds((prev) => {
+      const next: DuoTimerSeconds = prev === 0 ? 3 : prev === 3 ? 5 : 0;
+      // In LIVE mode, share timer duration across both peers
+      if (shootModeRef.current === 'live') {
+        signalRef.current?.send({ type: 'duo-config', timerSeconds: next });
+      }
+      return next;
+    });
   }, []);
+
+  const setStickers = useCallback(
+    (next: PlacedSticker[] | ((prev: PlacedSticker[]) => PlacedSticker[])) => {
+      setStickersState((prev) => {
+        const resolved = typeof next === 'function' ? next(prev) : next;
+        const dc = dcRef.current;
+        if (dc && dc.readyState === 'open') {
+          try {
+            dc.send(JSON.stringify({ type: 'stickers-sync', stickers: resolved }));
+          } catch {
+            // Gracefully fall back to local-only editing
+          }
+        }
+        return resolved;
+      });
+    },
+    []
+  );
+
+  const discardSession = useCallback(() => {
+    soundEngine.playTick();
+    resetCaptureProgress();
+    signalRef.current?.send({ type: 'duo-discard' });
+  }, [resetCaptureProgress]);
 
   const triggerShutter = useCallback(() => {
     if (phase !== 'connected' || isBusy) return;
+    const total = shotCountRef.current;
     const currentRows = rowsRef.current;
-    let targetRow: number | 'all' = 'all';
+    const isSurprise = shootModeRef.current === 'surprise';
 
-    if (timerSeconds === 0) {
+    if (isSurprise) {
+      // Independent self-paced capture in SURPRISE mode
+      if (localReadyRef.current) return;
+      const nextEmpty = currentRows.slice(0, total).findIndex((r) => !r.local);
+      if (nextEmpty === -1) return;
+      const payload: CountdownPayload = {
+        startAt: Date.now(),
+        duration: timerSeconds,
+        targetRow: timerSeconds === 0 ? nextEmpty : 'all',
+      };
+      executeCountdownCapture(payload, true);
+      return;
+    }
+
+    // LIVE mode: synchronized shared countdown + capture across both peers
+    let targetRow: number | 'all' = total === 1 ? 0 : 'all';
+    if (total === 4 && timerSeconds === 0) {
       const nextEmpty = currentRows.findIndex((r) => !r.local);
       if (nextEmpty === -1) {
         setRows(createEmptyRows());
@@ -799,18 +1070,39 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     }
 
     const payload: CountdownPayload = {
-      startAt: Date.now() + 400, // 400ms network sync offset
+      startAt: Date.now() + 450,
       duration: timerSeconds,
       targetRow,
     };
     signalRef.current?.send({ type: 'countdown-start', payload });
-    executeCountdownCapture(payload);
+    executeCountdownCapture(payload, false);
   }, [phase, isBusy, timerSeconds, executeCountdownCapture]);
 
   const triggerRetakeRow = useCallback(
     (row: number) => {
       if (phase !== 'connected' || isBusy) return;
       soundEngine.playTick();
+
+      if (shootModeRef.current === 'surprise') {
+        // Private single-row retake before locking in
+        localMaskRef.current[row] = false;
+        setLocalSurpriseReady(false);
+        localReadyRef.current = false;
+        setSurpriseRevealed(false);
+        pendingLocalBlobsRef.current[row] = null;
+        setRows((prev) => {
+          const next = prev.map((r) => ({ ...r }));
+          next[row].local = null;
+          return next;
+        });
+        executeCountdownCapture(
+          { startAt: Date.now(), duration: timerSeconds, targetRow: row },
+          true
+        );
+        return;
+      }
+
+      // LIVE mode synced row retake
       signalRef.current?.send({ type: 'retake-row', row });
       setRows((prev) => {
         const next = prev.map((r) => ({ ...r }));
@@ -818,18 +1110,21 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
         return next;
       });
       const payload: CountdownPayload = {
-        startAt: Date.now() + 400,
+        startAt: Date.now() + 450,
         duration: timerSeconds,
         targetRow: row,
       };
       signalRef.current?.send({ type: 'countdown-start', payload });
-      executeCountdownCapture(payload);
+      executeCountdownCapture(payload, false);
     },
     [phase, isBusy, timerSeconds, executeCountdownCapture]
   );
 
-  const capturedCount = rows.filter((r) => r.local !== null).length;
-  const isComplete = capturedCount === 4;
+  const capturedCount = rows.slice(0, shotCount).filter((r) => r.local !== null).length;
+  const isComplete =
+    shootMode === 'surprise'
+      ? surpriseRevealed && capturedCount === shotCount
+      : capturedCount === shotCount;
 
   return {
     isConfigured: isDuoConfigured,
@@ -840,6 +1135,8 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     remoteStream,
     shootMode,
     setShootMode,
+    shotCount,
+    setShotCount,
     timerSeconds,
     cycleTimer,
     countdown,
@@ -848,10 +1145,16 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     rows,
     capturedCount,
     isComplete,
+    isRevealed: shootMode === 'surprise' ? surpriseRevealed : isComplete,
     isBusy,
+    localSurpriseReady,
+    partnerProgress,
+    stickers,
+    setStickers,
     joinRoom,
     retryConnection,
     leaveRoom,
+    discardSession,
     triggerShutter,
     triggerRetakeRow,
   };

@@ -1,5 +1,6 @@
 import type { FilterDefinition, UserControls } from '../filters/types';
 import type { FrameOptions } from './types';
+import type { DuoShotCount } from '../lib/duoSignaling';
 import type { DuoRow } from '../lib/useDuoSession';
 import { BoothWebGLRenderer } from '../engine/webglRenderer';
 import { renderFilteredFrame, type ExportArtifact } from '../engine/exportPipeline';
@@ -47,6 +48,7 @@ function getTodayStamp(): string {
 export function renderDuoStripToCanvas(
   renderer: BoothWebGLRenderer,
   rows: DuoRow[],
+  shotCount: DuoShotCount,
   layout: DuoLayoutId,
   filter: FilterDefinition,
   controls: UserControls,
@@ -55,8 +57,21 @@ export function renderDuoStripToCanvas(
   maxDimension: number
 ): { width: number; height: number } {
   const isStory = layout === 'story-duo';
-  const w = isStory ? (maxDimension >= 1920 ? 1080 : Math.round((maxDimension * 9) / 16)) : Math.min(1440, maxDimension);
-  const h = isStory ? (maxDimension >= 1920 ? 1920 : maxDimension) : Math.round(w * 1.92);
+  const isSingle = shotCount === 1;
+
+  let w: number;
+  let h: number;
+
+  if (isStory) {
+    h = maxDimension >= 1920 ? 1920 : maxDimension;
+    w = Math.round((h * 9) / 16);
+  } else if (isSingle) {
+    w = Math.min(1800, maxDimension);
+    h = Math.round(w * 0.72);
+  } else {
+    w = Math.min(1440, maxDimension);
+    h = Math.round(w * 1.92);
+  }
 
   targetCanvas.width = w;
   targetCanvas.height = h;
@@ -76,8 +91,11 @@ export function renderDuoStripToCanvas(
   const seamW = Math.max(2, Math.round(2 * scale));
 
   const gridW = w - padX * 2;
-  const gridH = h - padTop - footerH;
-  const rowH = Math.floor((gridH - rowGap * 3) / 4);
+  const availH = h - padTop - footerH;
+  const rowH = isSingle
+    ? Math.min(availH, Math.round(gridW * 0.68))
+    : Math.floor((availH - rowGap * 3) / 4);
+  const startY = isSingle ? Math.round(padTop + (availH - rowH) * 0.5) : padTop;
   const cellW = Math.floor((gridW - seamW) / 2);
 
   // Header telemetry on STORY DUO
@@ -86,18 +104,21 @@ export function renderDuoStripToCanvas(
     ctx.font = `500 ${Math.max(10, Math.round(16 * scale))}px "JetBrains Mono", monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('BOOTH DUO  //  SYNCED 4-CUT', w * 0.5, padTop * 0.5);
+    ctx.fillText(
+      isSingle ? 'BOOTH DUO  //  SYNCED FRAME' : 'BOOTH DUO  //  SYNCED 4-CUT',
+      w * 0.5,
+      padTop * 0.5
+    );
   }
 
-  for (let i = 0; i < 4; i++) {
-    const ry = padTop + i * (rowH + rowGap);
+  for (let i = 0; i < shotCount; i++) {
+    const ry = startY + i * (rowH + rowGap);
     const row = rows[i];
 
-    // Row dark backing
     ctx.fillStyle = '#141416';
     ctx.fillRect(padX, ry, gridW, rowH);
 
-    // Left cell (local)
+    // Left cell (local — already mirrored for facing half-heart)
     if (row?.local) {
       const processedL = renderFilteredFrame(
         renderer,
@@ -112,7 +133,7 @@ export function renderDuoStripToCanvas(
       drawCoverCell(ctx, processedL, padX, ry, cellW, rowH);
     }
 
-    // Right cell (remote partner)
+    // Right cell (remote partner — strictly un-mirrored scaleX(1) for facing half-heart)
     const rx = padX + cellW + seamW;
     if (row?.remote) {
       const processedR = renderFilteredFrame(
@@ -132,7 +153,6 @@ export function renderDuoStripToCanvas(
     ctx.fillStyle = '#0B0B0C';
     ctx.fillRect(padX + cellW, ry, seamW, rowH);
 
-    // Subtle hairline frame border
     ctx.strokeStyle = 'rgba(255,255,255,0.08)';
     ctx.lineWidth = Math.max(1, Math.round(scale));
     ctx.strokeRect(padX, ry, gridW, rowH);
@@ -150,6 +170,7 @@ export function renderDuoStripToCanvas(
 
 export async function renderDuoExportArtifact(
   rows: DuoRow[],
+  shotCount: DuoShotCount,
   layout: DuoLayoutId,
   filter: FilterDefinition,
   controls: UserControls,
@@ -163,12 +184,13 @@ export async function renderDuoExportArtifact(
     dims = renderDuoStripToCanvas(
       renderer,
       rows,
+      shotCount,
       layout,
       filter,
       controls,
       frameOptions,
       outCanvas,
-      layout === 'story-duo' ? 1920 : 1440
+      layout === 'story-duo' ? 1920 : shotCount === 1 ? 1800 : 1440
     );
   } finally {
     renderer.dispose();

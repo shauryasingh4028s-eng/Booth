@@ -1,5 +1,15 @@
 import { useRef, useState } from 'react';
-import { Upload, Eye, Timer, TimerOff, Camera, RefreshCw, SwitchCamera, RotateCcw } from 'lucide-react';
+import {
+  Upload,
+  Eye,
+  Timer,
+  TimerOff,
+  Camera,
+  RefreshCw,
+  SwitchCamera,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
 import type { BoothFrameId, StoryFitMode, StoryPanPoint } from '../frames/types';
 import type { SourceMode } from './TopBar';
 
@@ -44,6 +54,7 @@ interface ViewfinderProps {
   activeSlotIndex: number | null;
   onRequestSlotReplace: (slotIdx: number) => void;
   onRetakeSlot: (slotIdx: number) => void;
+  onDiscardStrip: () => void;
 }
 
 export function Viewfinder({
@@ -85,6 +96,7 @@ export function Viewfinder({
   activeSlotIndex,
   onRequestSlotReplace,
   onRetakeSlot,
+  onDiscardStrip,
 }: ViewfinderProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const slotInputRef = useRef<HTMLInputElement | null>(null);
@@ -464,6 +476,16 @@ export function Viewfinder({
                 </div>
               );
             })}
+            <button
+              type="button"
+              onClick={onDiscardStrip}
+              title="Discard strip"
+              aria-label="Discard captured strip"
+              className="h-7 md:h-6 px-2 flex items-center gap-1 rounded-[3px] border border-white/[0.14] bg-[#141416]/90 text-[9px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#FF4D00] hover:border-[#FF4D00] transition-colors cursor-pointer"
+            >
+              <Trash2 size={12} strokeWidth={1.5} />
+              <span className="hidden sm:inline">DISCARD</span>
+            </button>
           </div>
         )}
 
