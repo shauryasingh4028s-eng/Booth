@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX, Shuffle, Download, X, Users, Trash2 } from 'lucide-react';
+import { Volume2, VolumeX, Shuffle, Download, X, Users, Trash2, HelpCircle } from 'lucide-react';
 import { BOOTH_FRAMES } from '../frames/registry';
 import type { BoothFrameId } from '../frames/types';
 
@@ -147,6 +147,7 @@ interface TopBarProps {
   isSaving: boolean;
   canDiscard?: boolean;
   onDiscard?: () => void;
+  onOpenTutorial: () => void;
 }
 
 export function TopBar({
@@ -162,6 +163,7 @@ export function TopBar({
   isSaving,
   canDiscard = false,
   onDiscard,
+  onOpenTutorial,
 }: TopBarProps) {
   return (
     <div className="shrink-0 w-full bg-[#141416] border-b border-white/[0.08] select-none z-20">
@@ -183,18 +185,21 @@ export function TopBar({
           >
             {(['upload', 'camera', 'duo'] as SourceMode[]).map((mode) => {
               const active = sourceMode === mode;
+              const isDuo = mode === 'duo';
               return (
                 <button
                   key={mode}
                   type="button"
                   onClick={() => onSourceModeChange(mode)}
-                  className={`px-2 sm:px-2.5 py-1 flex items-center gap-1 text-[10px] font-mono font-medium tracking-[0.12em] uppercase rounded-[2px] transition-colors cursor-pointer ${
+                  className={`px-2 sm:px-2.5 py-1 flex items-center gap-1.5 text-[10px] font-mono font-medium tracking-[0.12em] uppercase rounded-[2px] transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#FF4D00] text-[#0B0B0C]'
-                      : 'text-[#7A7A82] hover:text-[#F2F1ED]'
+                      : isDuo
+                        ? 'text-[#F2F1ED] border border-[#FF4D00]/45 hover:border-[#FF4D00]'
+                        : 'text-[#7A7A82] hover:text-[#F2F1ED]'
                   }`}
                 >
-                  {mode === 'duo' && <Users size={12} strokeWidth={1.5} />}
+                  {isDuo && <Users size={12} strokeWidth={1.5} className={active ? 'text-[#0B0B0C]' : 'text-[#FF4D00]'} />}
                   <span>{mode}</span>
                 </button>
               );
@@ -232,6 +237,15 @@ export function TopBar({
           <InstallButton />
           <button
             type="button"
+            onClick={onOpenTutorial}
+            title="How to use BOOTH"
+            aria-label="Open quick guide"
+            className="w-8 h-8 flex items-center justify-center rounded-[4px] border border-white/[0.08] text-[#7A7A82] hover:text-[#F2F1ED] hover:border-white/[0.18] transition-colors cursor-pointer"
+          >
+            <HelpCircle size={14} strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
             onClick={onToggleSound}
             title={soundEnabled ? 'Mute SFX' : 'Enable SFX'}
             aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
@@ -259,11 +273,11 @@ export function TopBar({
             <button
               type="button"
               onClick={onDiscard}
-              aria-label="Discard captured photos"
+              aria-label="Retake photos"
               className="h-8 px-3 py-1.5 flex items-center gap-1.5 rounded-[4px] bg-[#141416] border border-white/[0.08] text-[#7A7A82] hover:border-[#FF4D00] hover:text-[#FF4D00] transition-colors font-mono text-[11px] tracking-wider uppercase cursor-pointer"
             >
               <Trash2 size={11} strokeWidth={1.5} />
-              <span className="hidden sm:inline">DISCARD</span>
+              <span className="hidden sm:inline">RETAKE</span>
             </button>
           )}
 

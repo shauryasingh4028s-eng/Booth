@@ -1,8 +1,8 @@
-export type BoothFrameId = 'full' | 'story' | '4-cut' | 'polaroid' | '35mm';
+export type BoothFrameId = 'full' | 'polaroid' | '4-cut' | 'story';
 
 export type FourCutColorId = 'white' | 'black' | 'cream' | 'silver';
 
-export type StoryFitMode = 'fill' | 'blur' | 'matte' | 'hero-bw' | 'contact';
+export type StoryFitMode = 'fill' | 'blur' | 'matte';
 
 export type StoryMatteColorId = 'obsidian' | 'cream' | 'white';
 

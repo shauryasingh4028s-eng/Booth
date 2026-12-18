@@ -10,7 +10,7 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import type { BoothFrameId, StoryFitMode, StoryPanPoint } from '../frames/types';
+import type { BoothFrameId, StoryFitMode } from '../frames/types';
 import type { SourceMode } from './TopBar';
 
 interface ViewfinderProps {
@@ -22,8 +22,7 @@ interface ViewfinderProps {
   showStoryGuide: boolean;
   storyPanX: number;
   storyPanY: number;
-  storySlotPans: [StoryPanPoint, StoryPanPoint, StoryPanPoint];
-  onStoryPanChange: (panX: number, panY: number, slotIndex?: number) => void;
+  onStoryPanChange: (panX: number, panY: number) => void;
   filterCode: string;
   filterName: string;
   previewCanvasRef: React.RefObject<HTMLCanvasElement | null>;
@@ -66,7 +65,6 @@ export function Viewfinder({
   showStoryGuide,
   storyPanX,
   storyPanY,
-  storySlotPans,
   onStoryPanChange,
   filterCode,
   filterName,
@@ -114,16 +112,13 @@ export function Viewfinder({
 
   const [sampleLoading, setSampleLoading] = useState(false);
 
-  const isMultiStory =
-    frameId === 'story' && (storyFit === 'hero-bw' || storyFit === 'contact');
-
   const canPanStory =
     sourceMode === 'upload' &&
     hasPhoto &&
     frameId === 'story' &&
-    (storyFit === 'fill' || storyFit === 'hero-bw' || storyFit === 'contact');
+    storyFit === 'fill';
 
-  const burstTotal = frameId === '4-cut' ? 4 : isMultiStory && storyFit === 'contact' ? 3 : 4;
+  const burstTotal = 4;
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -152,33 +147,12 @@ export function Viewfinder({
   const handlePanPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!canPanStory) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    let slotIndex: number | undefined;
-    let basePanX = storyPanX;
-    let basePanY = storyPanY;
-
-    if (storyFit === 'hero-bw' || storyFit === 'contact') {
-      const rx = (e.clientX - rect.left) / Math.max(1, rect.width);
-      const ry = (e.clientY - rect.top) / Math.max(1, rect.height);
-      if (storyFit === 'hero-bw') {
-        if (ry < 0.63) {
-          slotIndex = 0;
-        } else {
-          slotIndex = rx < 0.5 ? 1 : 2;
-        }
-      } else {
-        slotIndex = ry < 0.35 ? 0 : ry < 0.66 ? 1 : 2;
-      }
-      basePanX = storySlotPans[slotIndex].x;
-      basePanY = storySlotPans[slotIndex].y;
-    }
-
     panStateRef.current = {
       active: true,
-      slotIndex,
       startX: e.clientX,
       startY: e.clientY,
-      basePanX,
-      basePanY,
+      basePanX: storyPanX,
+      basePanY: storyPanY,
       rectW: Math.max(1, rect.width),
       rectH: Math.max(1, rect.height),
     };
@@ -192,7 +166,7 @@ export function Viewfinder({
     const dy = (e.clientY - s.startY) / (s.rectH * 0.45);
     const nextX = Math.max(-1, Math.min(1, s.basePanX + dx));
     const nextY = Math.max(-1, Math.min(1, s.basePanY + dy));
-    onStoryPanChange(nextX, nextY, s.slotIndex);
+    onStoryPanChange(nextX, nextY);
   };
 
   const handlePanPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -299,7 +273,7 @@ export function Viewfinder({
               burstIndex === null &&
               retakeSlotIndex === null &&
               manualShotCount > 0 &&
-              (frameId === '4-cut' || (isMultiStory && storyFit === 'contact')) && (
+              frameId === '4-cut' && (
                 <div className="pointer-events-none absolute top-2 right-3 px-2 py-0.5 rounded-[3px] bg-[#141416]/90 border border-[#FF4D00] text-[#F2F1ED] text-[10px] font-mono font-semibold tracking-[0.12em] z-10 tabular-nums">
                   {manualShotCount}/{burstTotal}
                 </div>
@@ -436,20 +410,18 @@ export function Viewfinder({
           </div>
         )}
 
-        {/* Bottom-Left: Multi-Slot Replace + Single-Slot RETAKE Pills */}
-        {sourceMode === 'upload' && hasPhoto && (frameId === '4-cut' || isMultiStory) && (
+        {/* Bottom-Left: 4-Strip Slot Replace + Single-Slot RETAKE Pills */}
+        {sourceMode === 'upload' && hasPhoto && frameId === '4-cut' && (
           <div className="absolute bottom-2.5 left-3 flex items-center gap-1.5 z-10 flex-wrap max-w-[68%]">
-            {(frameId === '4-cut' ? [0, 1, 2, 3] : [0, 1, 2]).map((idx) => {
+            {[0, 1, 2, 3].map((idx) => {
               const filled = idx < slotCount;
-              const canRetake =
-                filled && (frameId === '4-cut' || storyFit === 'contact');
               return (
                 <div key={idx} className="group/slot relative flex items-center">
                   <button
                     type="button"
                     onClick={() => triggerSlotUpload(idx)}
                     className={`h-7 md:h-6 px-2.5 md:px-2 border text-[9px] font-mono tracking-[0.1em] uppercase transition-colors cursor-pointer ${
-                      canRetake ? 'rounded-l-[3px] border-r-0' : 'rounded-[3px]'
+                      filled ? 'rounded-l-[3px] border-r-0' : 'rounded-[3px]'
                     } ${
                       activeSlotIndex === idx
                         ? 'border-[#FF4D00] bg-[#FF4D00]/20 text-[#F2F1ED]'
@@ -457,11 +429,11 @@ export function Viewfinder({
                           ? 'border-white/[0.18] bg-[#141416]/85 text-[#F2F1ED] hover:border-[#FF4D00]'
                           : 'border-white/[0.1] bg-[#141416]/60 text-[#7A7A82] hover:border-white/[0.25]'
                     }`}
-                    title={`Replace slot ${idx + 1}`}
+                    title={`Upload photo to slot ${idx + 1}`}
                   >
                     S{idx + 1}
                   </button>
-                  {canRetake && (
+                  {filled && (
                     <button
                       type="button"
                       onClick={() => onRetakeSlot(idx)}
@@ -479,25 +451,26 @@ export function Viewfinder({
             <button
               type="button"
               onClick={onDiscardStrip}
-              title="Discard strip"
-              aria-label="Discard captured strip"
+              title="Retake strip"
+              aria-label="Retake captured strip"
               className="h-7 md:h-6 px-2 flex items-center gap-1 rounded-[3px] border border-white/[0.14] bg-[#141416]/90 text-[9px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#FF4D00] hover:border-[#FF4D00] transition-colors cursor-pointer"
             >
               <Trash2 size={12} strokeWidth={1.5} />
-              <span className="hidden sm:inline">DISCARD</span>
+              <span className="hidden sm:inline">RETAKE</span>
             </button>
           </div>
         )}
 
         {/* Upload mode replace photo shortcut */}
-        {sourceMode === 'upload' && hasPhoto && frameId !== '4-cut' && !isMultiStory && (
+        {sourceMode === 'upload' && hasPhoto && frameId !== '4-cut' && (
           <button
             type="button"
+            title="UPLOAD"
             onClick={() => fileInputRef.current?.click()}
             className="absolute bottom-2.5 left-3 h-9 md:h-7 px-2.5 flex items-center gap-1.5 rounded-[4px] border border-white/[0.12] bg-[#141416]/85 text-[10px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#F2F1ED] hover:border-white/[0.25] transition-colors cursor-pointer z-10"
           >
             <Upload size={11} strokeWidth={1.5} />
-            <span>REPLACE</span>
+            <span>UPLOAD</span>
           </button>
         )}
 
@@ -537,7 +510,7 @@ export function Viewfinder({
               <span className="w-full h-full rounded-full bg-[#FF4D00] flex items-center justify-center">
                 {manualShotCount > 0 &&
                   retakeSlotIndex === null &&
-                  (frameId === '4-cut' || (isMultiStory && storyFit === 'contact')) && (
+                  frameId === '4-cut' && (
                     <span className="text-[11px] font-mono font-semibold text-[#0B0B0C] tabular-nums">
                       {manualShotCount}/{burstTotal}
                     </span>

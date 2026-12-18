@@ -13,12 +13,13 @@ import {
   LogOut,
   Trash2,
   Sticker,
+  Calendar,
 } from 'lucide-react';
 import { generateRoomCode, normalizeRoomCode } from '../lib/duoSignaling';
 import type { UseDuoSessionReturn } from '../lib/useDuoSession';
 import { renderDuoStripToCanvas, type DuoLayoutId } from '../frames/duoComposer';
 import type { FilterDefinition, UserControls } from '../filters/types';
-import type { FrameOptions } from '../frames/types';
+import type { DateStampMode, FrameOptions } from '../frames/types';
 import { BoothWebGLRenderer } from '../engine/webglRenderer';
 import { renderFilteredFrame } from '../engine/exportPipeline';
 import { soundEngine } from '../audio/soundEngine';
@@ -31,6 +32,7 @@ interface DuoViewfinderProps {
   activeFilter: FilterDefinition;
   controls: UserControls;
   frameOptions: FrameOptions;
+  onCycleDateStamp: () => void;
   rendererRef: React.RefObject<BoothWebGLRenderer | null>;
 }
 
@@ -41,6 +43,7 @@ export function DuoViewfinder({
   activeFilter,
   controls,
   frameOptions,
+  onCycleDateStamp,
   rendererRef,
 }: DuoViewfinderProps) {
   const [joinCodeInput, setJoinCodeInput] = useState('');
@@ -269,6 +272,7 @@ export function DuoViewfinder({
       {session.phase === 'connected' && (
         <button
           type="button"
+          title="LIGHT"
           onClick={() => {
             soundEngine.playTick();
             setRingLight((prev) => !prev);
@@ -435,21 +439,33 @@ export function DuoViewfinder({
         <div className="relative w-full h-full max-w-[1160px] flex flex-col items-center justify-center gap-2.5">
           {/* Minimal top bar inside Duo stage */}
           <div className="flex items-center gap-2 flex-wrap justify-center z-20">
-            {/* LIVE | SURPRISE toggle */}
+            {/* LIVE | SURPRISE toggle with plain-English subtitles */}
             <div className="flex items-center bg-[#141416] border border-white/[0.08] rounded-[4px] p-0.5">
-              {(['live', 'surprise'] as const).map((m) => {
-                const active = session.shootMode === m;
+              {([
+                { id: 'live', label: 'LIVE', sub: 'SEE EACH OTHER' },
+                { id: 'surprise', label: 'SURPRISE', sub: 'HIDDEN REVEAL' },
+              ] as const).map((m) => {
+                const active = session.shootMode === m.id;
                 return (
                   <button
-                    key={m}
+                    key={m.id}
                     type="button"
-                    onClick={() => session.setShootMode(m)}
-                    className={`px-2 py-0.5 flex items-center gap-1 text-[9px] font-mono tracking-[0.1em] uppercase rounded-[2px] cursor-pointer ${
+                    onClick={() => session.setShootMode(m.id)}
+                    className={`px-2 py-1 flex flex-col items-center leading-none rounded-[2px] cursor-pointer ${
                       active ? 'bg-[#F2F1ED] text-[#0B0B0C]' : 'text-[#7A7A82] hover:text-[#F2F1ED]'
                     }`}
                   >
-                    {m === 'live' ? <Eye size={10} strokeWidth={1.5} /> : <EyeOff size={10} strokeWidth={1.5} />}
-                    <span>{m}</span>
+                    <span className="flex items-center gap-1 text-[9px] font-mono font-semibold tracking-[0.1em] uppercase">
+                      {m.id === 'live' ? <Eye size={10} strokeWidth={1.5} /> : <EyeOff size={10} strokeWidth={1.5} />}
+                      <span>{m.label}</span>
+                    </span>
+                    <span
+                      className={`mt-0.5 text-[7px] font-mono tracking-[0.06em] uppercase ${
+                        active ? 'text-[#0B0B0C]/70' : 'text-[#7A7A82]/75'
+                      }`}
+                    >
+                      {m.sub}
+                    </span>
                   </button>
                 );
               })}
@@ -474,11 +490,11 @@ export function DuoViewfinder({
               })}
             </div>
 
-            {/* SPLIT 4-CUT | STORY DUO toggle */}
+            {/* 4-STRIP | STORY DUO toggle */}
             <div className="flex items-center bg-[#141416] border border-white/[0.08] rounded-[4px] p-0.5">
               {([
-                { id: 'split-4-cut', label: 'SPLIT 4-CUT' },
-                { id: 'story-duo', label: 'STORY DUO' },
+                { id: 'split-4-cut', label: '4-STRIP' },
+                { id: 'story-duo', label: 'STORY' },
               ] as const).map((l) => {
                 const active = duoLayout === l.id;
                 return (
@@ -554,7 +570,7 @@ export function DuoViewfinder({
                 />
               )}
 
-              {/* Post-shoot DUO review bar: STICKERS + R1..R4 + DISCARD */}
+              {/* Post-shoot DUO review bar: STICKERS + DATE + R1..R4 + RETAKE */}
               <div className="flex items-center gap-1.5 flex-wrap justify-center shrink-0">
                 <button
                   type="button"
@@ -577,6 +593,33 @@ export function DuoViewfinder({
                     className={stickerMode ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
                   />
                   <span>STICKERS</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onCycleDateStamp}
+                  title="Toggle date stamp (OFF / TODAY / '98)"
+                  className={`h-7 px-2.5 flex items-center gap-1 rounded-[3px] border text-[9px] font-mono tracking-[0.1em] uppercase transition-colors cursor-pointer ${
+                    frameOptions.dateStampMode !== 'off'
+                      ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                      : 'border-white/[0.14] bg-[#141416]/90 text-[#7A7A82] hover:text-[#F2F1ED]'
+                  }`}
+                >
+                  <Calendar
+                    size={11}
+                    strokeWidth={1.5}
+                    className={frameOptions.dateStampMode !== 'off' ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
+                  />
+                  <span>
+                    {(
+                      {
+                        off: 'DATE',
+                        today: 'TODAY',
+                        '98': "'98",
+                        meta: 'META',
+                      } as Record<DateStampMode, string>
+                    )[frameOptions.dateStampMode]}
+                  </span>
                 </button>
 
                 {Array.from({ length: session.shotCount }).map((_, r) => (
@@ -604,7 +647,7 @@ export function DuoViewfinder({
                   className="h-7 px-2.5 flex items-center gap-1 rounded-[3px] border border-white/[0.14] bg-[#141416]/90 text-[9px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#FF4D00] hover:border-[#FF4D00] transition-colors cursor-pointer"
                 >
                   <Trash2 size={12} strokeWidth={1.5} />
-                  <span>DISCARD</span>
+                  <span>RETAKE</span>
                 </button>
               </div>
             </div>

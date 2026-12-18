@@ -5,6 +5,7 @@ import { Viewfinder } from './components/Viewfinder';
 import { ControlDeck, type ControlTabId } from './components/ControlDeck';
 import { DuoViewfinder } from './components/DuoViewfinder';
 import { PrintEjectModal } from './components/PrintEjectModal';
+import { OnboardingTutorial, TUTORIAL_STORAGE_KEY } from './components/OnboardingTutorial';
 import { FILTERS, FILTERS_BY_ID, getFiltersByCategory } from './filters/registry';
 import type { FilterDefinition, UserControls } from './filters/types';
 import { FRAMES_BY_ID } from './frames/registry';
@@ -71,6 +72,19 @@ export function App() {
 
   // Print Ejection & 3D Tilt Inspection artifact
   const [ejectArtifact, setEjectArtifact] = useState<ExportArtifact | null>(null);
+
+  // First-time onboarding tutorial (auto-opens on first visit unless ?duo=XXXX invite)
+  const [tutorialOpen, setTutorialOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    const duoCode = normalizeRoomCode(params.get('duo') || '');
+    if (duoCode.length === 4) return false;
+    try {
+      return window.localStorage.getItem(TUTORIAL_STORAGE_KEY) !== 'true';
+    } catch {
+      return false;
+    }
+  });
 
   // DUO Couple Photo Booth (WebRTC + Supabase Realtime)
   const [duoLayout, setDuoLayout] = useState<DuoLayoutId>('split-4-cut');
@@ -264,23 +278,18 @@ export function App() {
     }, 1500);
   }, []);
 
-  const handleStoryPanChange = useCallback((panX: number, panY: number, slotIndex?: number) => {
+  const handleCycleDateStamp = useCallback(() => {
+    soundEngine.playTick();
     setFrameOptions((prev) => {
-      if (typeof slotIndex === 'number') {
-        const nextPans: [
-          { x: number; y: number },
-          { x: number; y: number },
-          { x: number; y: number }
-        ] = [
-          { ...prev.storySlotPans[0] },
-          { ...prev.storySlotPans[1] },
-          { ...prev.storySlotPans[2] },
-        ];
-        nextPans[slotIndex] = { x: panX, y: panY };
-        return { ...prev, storySlotPans: nextPans };
-      }
-      return { ...prev, storyPanX: panX, storyPanY: panY };
+      const order: Array<'off' | 'today' | '98'> = ['off', 'today', '98'];
+      const idx = order.indexOf(prev.dateStampMode === 'meta' ? 'off' : prev.dateStampMode);
+      const next = order[(idx + 1) % order.length];
+      return { ...prev, dateStampMode: next };
     });
+  }, []);
+
+  const handleStoryPanChange = useCallback((panX: number, panY: number) => {
+    setFrameOptions((prev) => ({ ...prev, storyPanX: panX, storyPanY: panY }));
   }, []);
 
   const handleFlipCamera = useCallback(() => {
@@ -473,10 +482,7 @@ export function App() {
     const ctx = previewCanvas.getContext('2d');
     if (!ctx) return;
 
-    const isMultiStory =
-      frameId === 'story' &&
-      (frameOptions.storyFit === 'hero-bw' || frameOptions.storyFit === 'contact');
-    const items = frameId === '4-cut' || isMultiStory ? sources : [sources[0]];
+    const items = frameId === '4-cut' ? sources : [sources[0]];
     const processed = items.map((src, idx) =>
       renderFilteredFrame(
         renderer,
@@ -804,9 +810,8 @@ export function App() {
       return;
     }
 
-    const isContactBurst = frameId === 'story' && frameOptions.storyFit === 'contact';
-    if (frameId === '4-cut' || isContactBurst) {
-      const totalShots = frameId === '4-cut' ? 4 : 3;
+    if (frameId === '4-cut') {
+      const totalShots = 4;
 
       // Manual-advance strip capture when timer is OFF (0s)
       if (timerSeconds === 0) {
@@ -869,7 +874,6 @@ export function App() {
     manualBurstShots,
     retakeSlotIndex,
     frameId,
-    frameOptions.storyFit,
     timerSeconds,
     captureRawVideoFrame,
     triggerFlash,
@@ -891,7 +895,7 @@ export function App() {
             duoLayout,
             activeFilter,
             controls,
-            frameOptions
+            { ...frameOptions, dateStampMode: 'off' }
           );
           if (artifact) {
             setEjectArtifact((prev) => {
@@ -927,7 +931,7 @@ export function App() {
           activeFilter,
           controls,
           frameId,
-          frameOptions
+          { ...frameOptions, dateStampMode: 'off' }
         );
         if (artifact) {
           setEjectArtifact((prev) => {
@@ -1056,6 +1060,10 @@ export function App() {
         isSaving={isSaving}
         canDiscard={canDiscardCamera}
         onDiscard={handleDiscardCamera}
+        onOpenTutorial={() => {
+          soundEngine.playTick();
+          setTutorialOpen(true);
+        }}
       />
 
       {sourceMode === 'duo' ? (
@@ -1066,6 +1074,7 @@ export function App() {
           activeFilter={activeFilter}
           controls={controls}
           frameOptions={frameOptions}
+          onCycleDateStamp={handleCycleDateStamp}
           rendererRef={rendererRef}
         />
       ) : (
@@ -1081,7 +1090,6 @@ export function App() {
           showStoryGuide={frameOptions.showStoryGuide}
           storyPanX={frameOptions.storyPanX}
           storyPanY={frameOptions.storyPanY}
-          storySlotPans={frameOptions.storySlotPans}
           onStoryPanChange={handleStoryPanChange}
           filterCode={activeFilter.code}
           filterName={activeFilter.name}
@@ -1146,8 +1154,14 @@ export function App() {
         artifact={ejectArtifact}
         initialStickers={sourceMode === 'duo' ? duoSession.stickers : undefined}
         onStickersChange={sourceMode === 'duo' ? duoSession.setStickers : undefined}
+        dateStampMode={frameOptions.dateStampMode}
+        onCycleDateStamp={handleCycleDateStamp}
         onDownload={handleDownloadArtifact}
         onClose={handleCloseEject}
+      />
+      <OnboardingTutorial
+        open={tutorialOpen}
+        onClose={() => setTutorialOpen(false)}
       />
       <Analytics />
     </div>

@@ -1,3 +1,5 @@
+import type { LutPresetId } from '../gl/lutEngine';
+
 export type FilterCategoryId =
   | 'night'
   | 'film'
@@ -76,12 +78,24 @@ export interface FilterParams {
   paperGrain?: number;    // 0..1 (paper/canvas texture overlay)
   hueShift?: number;      // -1..1
 
-  // Halation / Bloom
-  bloomAmount?: number;   // 0..1.5
-  bloomThreshold?: number;// 0..1
-  bloomRadius?: number;   // 0.5..3.0
-  halation?: number;      // 0..1.5 (red-orange tint on bloom)
+  // 3D LUT film stock
+  lutId?: LutPresetId;
+  lutStrength?: number;   // 0..1
+
+  // Halation / Bloom (Dehancer-grade physical controls)
+  bloomAmount?: number;        // 0..1.5
+  bloomThreshold?: number;     // 0..1
+  bloomKnee?: number;          // 0..1 soft quadratic knee
+  bloomRadius?: number;        // 0.5..3.0
+  saveLights?: number;         // 0..1.5 highlight bloom compression
+  halation?: number;           // 0..1.5 (red-orange tint on bloom)
+  halationThreshold?: number;  // 0..1 source limiter
+  halationHue?: number;        // 0..1 (0 = crimson red, 1 = warm orange)
+  backgroundGain?: number;     // 0..1 dark-background halo visibility
+  blueComp?: number;           // 0..1 preserve white/blue core in bright centers
   bloomTint?: [number, number, number];
+  skinProtect?: number;        // 0..1 (skin-tone hue & saturation protection)
+  skinSmooth?: number;         // 0..0.45 (edge-preserving 5-tap bilateral micro-smooth)
 
   // Film Grain
   grainAmount?: number;   // 0..1

@@ -8,8 +8,18 @@ out vec4 fragColor;
 
 uniform sampler2D uSource;
 uniform sampler2D uBloom;
+uniform sampler2D uHalationTex;
+uniform mediump sampler3D uLut3D;
 uniform vec2 uResolution;
 uniform float uTime;
+
+// Adaptive Scene Luminance
+uniform float uSceneLuma;
+uniform float uHighlightRatio;
+uniform int uPassthrough;
+
+// 3D LUT
+uniform float uLutStrength;
 
 // Controls
 uniform float uIntensity;
@@ -47,10 +57,17 @@ uniform float uDust;
 uniform float uRain;
 uniform float uPaperGrain;
 
-// Bloom / Grain
+// Bloom / Halation (Dehancer) / Skin / Grain
 uniform float uBloomAmount;
+uniform float uSaveLights;
 uniform float uHalation;
+uniform float uHalationThreshold;
+uniform float uHalationHue;
+uniform float uBackgroundGain;
+uniform float uBlueComp;
 uniform vec3 uBloomTint;
+uniform float uSkinProtect;
+uniform float uSkinSmooth;
 uniform float uGrainAmount;
 uniform float uGrainSize;
 uniform float uGrainColor;
@@ -187,47 +204,133 @@ vec3 gameboyPalette(float v) {
   return vec3(0.608, 0.737, 0.059);               // #9bbc0f
 }
 
+// White-anchored AgX-inspired Filmic Tone Mapping:
+// Maps 0.0 -> 0.0 and 1.0 -> 1.0 exactly (pure white NEVER turns grey!),
+// while smoothly compressing HDR bloom (> 1.0) into creamy whites.
+vec3 acesRaw(vec3 x) {
+  const float a = 2.51;
+  const float b = 0.03;
+  const float c = 2.43;
+  const float d = 0.59;
+  const float e = 0.14;
+  return (x * (a * x + b)) / (x * (c * x + d) + e);
+}
+
+vec3 agxFilmic(vec3 x) {
+  vec3 safeX = max(vec3(0.0), x);
+  float maxC = max(max(safeX.r, safeX.g), safeX.b);
+  float satTame = smoothstep(0.85, 2.0, maxC) * 0.35;
+  float lum = luma(safeX);
+  vec3 softened = mix(safeX, vec3(lum), satTame);
+  // Normalize by acesRaw(1.0) so SDR 1.0 white stays 1.0 white
+  const float whiteNorm = 0.803797;
+  vec3 mapped = acesRaw(softened) / whiteNorm;
+  return clamp(mix(clamp(softened, 0.0, 1.0), mapped, 0.65), 0.0, 1.0);
+}
+
+// Lightweight 5-tap edge-preserving bilateral micro-skin smooth (eyes & hair stay tack-sharp)
+vec3 applySkinMicroSmooth(vec3 center, vec2 uv, vec2 texel, float skinMask) {
+  float amt = clamp(uSkinSmooth, 0.0, 0.45) * skinMask;
+  if (amt <= 0.005) return center;
+
+  vec2 d = texel * 1.5;
+  vec3 s0 = sampleSafe(uv + vec2(-d.x, -d.y));
+  vec3 s1 = sampleSafe(uv + vec2( d.x, -d.y));
+  vec3 s2 = sampleSafe(uv + vec2(-d.x,  d.y));
+  vec3 s3 = sampleSafe(uv + vec2( d.x,  d.y));
+
+  const float invSigma = 1.0 / 0.018;
+  float w0 = exp(-dot(s0 - center, s0 - center) * invSigma);
+  float w1 = exp(-dot(s1 - center, s1 - center) * invSigma);
+  float w2 = exp(-dot(s2 - center, s2 - center) * invSigma);
+  float w3 = exp(-dot(s3 - center, s3 - center) * invSigma);
+
+  float wSum = 1.0 + w0 + w1 + w2 + w3;
+  vec3 sum = center + s0 * w0 + s1 * w1 + s2 * w2 + s3 * w3;
+  vec3 smoothed = sum / max(wSum, 1.0);
+  return mix(center, smoothed, amt);
+}
+
+// Smooth perceptual skin-tone mask (warm peach/orange hues with moderate saturation)
+float computeSkinMask(vec3 col) {
+  vec3 hsl = rgb2hsl(clamp(col, 0.0, 1.0));
+  float h = hsl.x;
+  float s = hsl.y;
+  float l = hsl.z;
+  // Wrap hue around 0 (red-orange-peach: 0.94..1.0 and 0.0..0.13)
+  float hueDist = min(abs(h - 0.055), min(abs(h - 1.055), abs(h + 0.945)));
+  float hueMask = 1.0 - smoothstep(0.035, 0.095, hueDist);
+  float satMask = smoothstep(0.10, 0.24, s) * (1.0 - smoothstep(0.68, 0.88, s));
+  float lumMask = smoothstep(0.16, 0.34, l) * (1.0 - smoothstep(0.84, 0.97, l));
+  return clamp(hueMask * satMask * lumMask, 0.0, 1.0);
+}
+
 vec3 applyColorGrade(vec3 col, vec2 uv) {
-  // Exposure
-  col *= pow(2.0, uExposure);
+  vec3 origCol = clamp(col, 0.0, 1.0);
+  float skinMask = computeSkinMask(origCol) * clamp(uSkinProtect, 0.0, 1.0);
 
-  // White balance (temperature & tint)
-  col.r += uTemperature * 0.11;
-  col.b -= uTemperature * 0.11;
-  col.g -= uTint * 0.09;
-  col.r += uTint * 0.045;
-  col.b += uTint * 0.045;
+  // Edge-preserving 5-tap bilateral micro-skin smooth (gated strictly by skin mask)
+  if (uSkinSmooth > 0.005) {
+    vec2 texel = 1.0 / max(uResolution, vec2(1.0));
+    col = applySkinMicroSmooth(origCol, uv, texel, computeSkinMask(origCol));
+  }
 
-  // Hue shift
+  // Safe adaptive exposure gain clamped strictly to [0.90, 1.20]
+  float safeLuma = clamp(uSceneLuma, 0.15, 0.85);
+  float dimBoost = clamp((0.38 - safeLuma) * 0.35, 0.0, 0.12);
+  float autoGain = clamp(1.0 + (0.45 - safeLuma) * 0.30, 0.90, 1.20);
+  col *= pow(2.0, clamp(uExposure, -1.5, 1.5)) * autoGain;
+
+  // White balance (temperature & tint), damped on protected skin tones
+  float wbDamp = 1.0 - skinMask * 0.48;
+  col.r += uTemperature * 0.10 * wbDamp;
+  col.b -= uTemperature * 0.10 * wbDamp;
+  col.g -= uTint * 0.08 * wbDamp;
+  col.r += uTint * 0.04 * wbDamp;
+  col.b += uTint * 0.04 * wbDamp;
+
+  // Hue shift (protected on skin)
   if (abs(uHueShift) > 0.005) {
     vec3 hsl = rgb2hsl(clamp(col, 0.0, 1.0));
-    hsl.x = fract(hsl.x + uHueShift * 0.25);
+    hsl.x = fract(hsl.x + uHueShift * 0.25 * (1.0 - skinMask * 0.6));
     col = hsl2rgb(hsl);
   }
 
-  // Highlights / shadows recovery
-  float y = luma(col);
+  // Highlights / shadows recovery + safe adaptive shadow lift
+  float y = luma(clamp(col, 0.0, 1.0));
   float shMask = 1.0 - smoothstep(0.0, 0.55, y);
   float hiMask = smoothstep(0.45, 1.0, y);
-  col += uShadows * shMask * 0.26;
-  col += uHighlights * hiMask * 0.24;
+  col += (uShadows + dimBoost * 0.45) * shMask * 0.24;
+  col += (uHighlights - uHighlightRatio * 0.10) * hiMask * 0.22;
 
-  // Black point crush & Contrast
+  // Black point crush & Contrast (moderated in dim scenes)
+  float adaptiveContrast = mix(uContrast, max(0.88, uContrast * 0.92), dimBoost * 2.5);
   col = max(vec3(0.0), (col - uBlackPoint) / max(0.2, 1.0 - uBlackPoint));
-  col = (col - 0.5) * uContrast + 0.5;
+  col = clamp((col - 0.5) * adaptiveContrast + 0.5, 0.0, 1.0);
 
-  // Split toning
+  // Apply native WebGL2 33x33x33 3D LUT in sRGB 0..1 space (trilinear hardware interpolation)
+  if (uLutStrength > 0.005) {
+    vec3 lutCoord = (clamp(col, 0.0, 1.0) * 32.0 + 0.5) / 33.0;
+    vec3 lutCol = texture(uLut3D, lutCoord).rgb;
+    float lutBlend = uLutStrength * (1.0 - skinMask * 0.35);
+    col = mix(col, lutCol, clamp(lutBlend, 0.0, 1.0));
+  }
+
+  // Split toning (damped on skin so faces stay natural & flattering)
   y = clamp(luma(col), 0.0, 1.0);
-  float sTone = pow(1.0 - y, 1.45) * uShadowTintStrength;
-  float hTone = pow(y, 1.35) * uHighlightTintStrength;
+  float toneDamp = 1.0 - skinMask * 0.55;
+  float sTone = pow(max(1.0 - y, 0.0), 1.45) * uShadowTintStrength * toneDamp;
+  float hTone = pow(max(y, 0.0), 1.35) * uHighlightTintStrength * toneDamp;
   col = mix(col, col * (0.5 + uShadowTint * 1.15), clamp(sTone, 0.0, 1.0));
   col = mix(col, mix(col, uHighlightTint, 0.65), clamp(hTone, 0.0, 1.0));
 
-  // Saturation & grayscale
+  // Saturation (prevent oversaturating protected skin) & red-weighted B&W channel mix
   float lum = luma(col);
-  col = mix(vec3(lum), col, uSaturation);
+  float effSat = uSaturation > 1.0 ? mix(uSaturation, 1.0 + (uSaturation - 1.0) * 0.45, skinMask) : uSaturation;
+  col = mix(vec3(lum), col, effSat);
   if (uGrayscale > 0.001) {
-    col = mix(col, vec3(luma(col)), uGrayscale);
+    float portraitMono = dot(clamp(col, 0.0, 1.0), vec3(0.36, 0.52, 0.12));
+    col = mix(col, vec3(portraitMono), uGrayscale);
   }
 
   // Matte fade / lifted blacks
@@ -560,9 +663,11 @@ vec3 computeFiltered(vec2 uv) {
     float scan = 0.88 + 0.12 * sin(gl_FragCoord.y * 1.85);
     col *= scan;
   } else {
-    // Standard color / grading pass with optional chromatic aberration
+    // Standard color / grading pass with edge-only radial chromatic micro-aberration
     if (uChromatic > 0.01) {
-      vec2 ca = (uv - 0.5) * uChromatic * 0.012;
+      vec2 delta = uv - 0.5;
+      float edgeMask = smoothstep(0.32, 1.0, length(delta * 2.0));
+      vec2 ca = delta * uChromatic * 0.014 * edgeMask;
       col.r = applySharpenOrSoften(uv + ca, texel).r;
       col.g = applySharpenOrSoften(uv, texel).g;
       col.b = applySharpenOrSoften(uv - ca, texel).b;
@@ -624,43 +729,67 @@ vec3 computeFiltered(vec2 uv) {
 }
 
 void main() {
-  if (uStage == 0) {
-    // Stage 0: compute filtered base image (fed into bloom extract pass)
-    vec3 filtered = computeFiltered(vUv);
-    fragColor = vec4(filtered, 1.0);
+  if (uPassthrough == 1) {
+    fragColor = vec4(texture(uSource, vUv).rgb, 1.0);
     return;
   }
 
-  // Stage 1: final composite (filtered + bloom/halation + organic grain + intensity blend)
-  vec3 rawOriginal = sampleSafe(vUv);
-  vec3 filtered = computeFiltered(vUv);
-
-  // Add multi-pass bloom / halation
-  float totalBloom = clamp(uBloomAmount + uGlowBoost * 0.95, 0.0, 2.2);
-  if (totalBloom > 0.01) {
-    vec3 bloom = texture(uBloom, vUv).rgb;
-    if (uHalation > 0.01) {
-      filtered = 1.0 - (1.0 - filtered) * (1.0 - clamp(bloom * totalBloom * 1.15, 0.0, 0.95));
-    } else {
-      filtered = 1.0 - (1.0 - filtered) * (1.0 - clamp(bloom * totalBloom * 0.85, 0.0, 0.92));
-    }
+  if (uStage == 0) {
+    // Stage 0: filtered base converted to Linear RGB for RGBA16F Bright-Pass
+    vec3 filtered = computeFiltered(vUv);
+    fragColor = vec4(pow(max(vec3(0.0), filtered), vec3(2.2)), 1.0);
+    return;
   }
 
-  // Seamless Intensity blend between raw original and filtered output
-  vec3 finalCol = mix(rawOriginal, filtered, clamp(uIntensity, 0.0, 1.0));
+  // Stage 1: Single sRGB -> Linear -> Optical Bloom & Dehancer Halation -> White-Anchored AgX -> sRGB
+  vec3 rawOriginal = sampleSafe(vUv);
+  vec3 filteredSrgb = computeFiltered(vUv);
+  vec3 linCol = pow(max(vec3(0.0), filteredSrgb), vec3(2.2));
+  float baseLuma = luma(filteredSrgb);
 
-  // Procedural organic film grain (scaled by base grain + user grain slider)
+  // 1) Pro-Mist / CineBloom with Save Lights highlight compression
+  float totalBloom = clamp(uBloomAmount + uGlowBoost * 0.95, 0.0, 2.2);
+  if (totalBloom > 0.01) {
+    vec3 bloomLin = max(vec3(0.0), texture(uBloom, vUv).rgb);
+    bloomLin = bloomLin / (1.0 + bloomLin * max(0.0, uSaveLights));
+    linCol += bloomLin * totalBloom * 0.52;
+  }
+
+  // 2) Dehancer-Grade Wavelength-Dependent Halation:
+  //    Source Limiter + Background Gain + Hue + Blue Comp (preserves crisp white core!)
+  if (uHalation > 0.01) {
+    vec4 halSample = texture(uHalationTex, vUv);
+    float rawHalLuma = luma(max(vec3(0.0), halSample.rgb));
+    float sourceLimited = smoothstep(uHalationThreshold * 0.55, max(0.05, uHalationThreshold), rawHalLuma + halSample.a * 0.25);
+    float bgGain = mix(1.0, smoothstep(0.85, 0.15, baseLuma), 1.0 - clamp(uBackgroundGain, 0.0, 1.0));
+    float blueCorePreserve = 1.0 - clamp(uBlueComp, 0.0, 1.0) * smoothstep(0.75, 0.96, baseLuma);
+    vec3 halTint = mix(vec3(1.0, 0.12, 0.04), vec3(1.0, 0.42, 0.08), clamp(uHalationHue, 0.0, 1.0));
+    float halStrength = sourceLimited * bgGain * blueCorePreserve * uHalation * 1.15;
+    linCol += halTint * rawHalLuma * halStrength;
+  }
+
+  // White-anchored AgX highlight roll-off (applied ONCE in linear space) -> encode back to sRGB
+  vec3 mappedLin = agxFilmic(linCol);
+  vec3 gradedSrgb = pow(max(vec3(0.0), mappedLin), vec3(1.0 / 2.2));
+
+  // Seamless Intensity blend between raw original and graded output
+  vec3 finalCol = mix(rawOriginal, gradedSrgb, clamp(uIntensity, 0.0, 1.0));
+
+  // 3-Octave Silver Halide Film Grain (fine + medium + coarse) weighted by 4*luma*(1-luma)
   float gAmt = clamp(uGrainAmount + uGrainBoost * 0.42, 0.0, 0.85);
   if (gAmt > 0.005) {
     float gScale = max(0.8, uGrainSize);
-    vec2 gCoord = floor(gl_FragCoord.xy / gScale) + vec2(fract(uTime * 17.3) * 113.0, fract(uTime * 29.1) * 79.0);
-    vec3 rnd = hash32(gCoord) - 0.5;
-    float mono = rnd.x;
-    vec3 grainVec = mix(vec3(mono), rnd, clamp(uGrainColor, 0.0, 1.0));
-    float lum = luma(finalCol);
-    // Film grain naturally sits stronger in midtones/shadows
-    float mask = 0.55 + 0.45 * (1.0 - smoothstep(0.35, 1.0, lum));
-    finalCol = clamp(finalCol + grainVec * gAmt * 0.34 * mask, 0.0, 1.0);
+    vec2 tShift = vec2(fract(uTime * 17.3) * 113.0, fract(uTime * 29.1) * 79.0);
+    vec3 oct1 = hash32(floor(gl_FragCoord.xy / gScale) + tShift) - 0.5;
+    vec3 oct2 = hash32(floor(gl_FragCoord.xy / (gScale * 2.1)) + tShift * 1.3) - 0.5;
+    vec3 oct3 = hash32(floor(gl_FragCoord.xy / (gScale * 4.3)) + tShift * 0.7) - 0.5;
+    vec3 multiOctave = oct1 * 0.58 + oct2 * 0.28 + oct3 * 0.14;
+
+    float mono = multiOctave.x;
+    vec3 grainVec = mix(vec3(mono), multiOctave, clamp(uGrainColor, 0.0, 1.0));
+    float lum = clamp(luma(finalCol), 0.0, 1.0);
+    float midtoneWeight = clamp(4.0 * lum * (1.0 - lum), 0.08, 1.0);
+    finalCol = clamp(finalCol + grainVec * gAmt * 0.38 * midtoneWeight, 0.0, 1.0);
   }
 
   fragColor = vec4(finalCol, 1.0);

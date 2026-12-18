@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, PenTool, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { Calendar, Download, PenTool, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import { isTouchMobileDevice, type ExportArtifact } from '../engine/exportPipeline';
 import { soundEngine } from '../audio/soundEngine';
+import type { DateStampMode } from '../frames/types';
 import {
   drawStickersToContext,
   StickerLayer,
@@ -69,16 +70,29 @@ interface PrintEjectModalProps {
   artifact: ExportArtifact | null;
   initialStickers?: PlacedSticker[];
   onStickersChange?: (next: PlacedSticker[]) => void;
+  dateStampMode?: DateStampMode;
+  onCycleDateStamp?: () => void;
   onDownload: (overrideArtifact?: ExportArtifact) => void;
   onClose: () => void;
 }
 
 const MAX_TILT = 14;
 
+function getDateStampText(mode: DateStampMode): string {
+  if (mode === 'off' || mode === 'meta') return '';
+  const now = new Date();
+  const yy = mode === '98' ? '98' : String(now.getFullYear()).slice(-2);
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `'${yy} ${mm} ${dd}`;
+}
+
 export function PrintEjectModal({
   artifact,
   initialStickers,
   onStickersChange,
+  dateStampMode = 'off',
+  onCycleDateStamp,
   onDownload,
   onClose,
 }: PrintEjectModalProps) {
@@ -315,12 +329,13 @@ export function PrintEjectModal({
   };
 
   const handleDownloadClick = async () => {
-    if (strokes.length === 0 && stickers.length === 0) {
+    const stampText = getDateStampText(dateStampMode);
+    if (strokes.length === 0 && stickers.length === 0 && !stampText) {
       onDownload();
       return;
     }
 
-    // Composite normalized INK strokes & vector STICKERS at full resolution onto exported PNG
+    // Composite normalized DRAW strokes, vector STICKERS & DATE stamp at full resolution
     const img = new Image();
     img.src = artifact.objectUrl;
     await new Promise<void>((resolve, reject) => {
@@ -342,6 +357,20 @@ export function PrintEjectModal({
     }
     if (stickers.length > 0) {
       await drawStickersToContext(ctx, stickers, out.width, out.height);
+    }
+    if (stampText) {
+      ctx.save();
+      const fontSize = Math.max(12, Math.round(out.width * 0.026));
+      const padX = Math.round(out.width * 0.038);
+      const padY = Math.round(out.height * 0.038);
+      ctx.font = `600 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'bottom';
+      ctx.shadowColor = 'rgba(255, 90, 0, 0.65)';
+      ctx.shadowBlur = Math.max(6, Math.round(fontSize * 0.42));
+      ctx.fillStyle = '#FF6B1A';
+      ctx.fillText(stampText, out.width - padX, out.height - padY);
+      ctx.restore();
     }
 
     const blob = await new Promise<Blob | null>((resolve) =>
@@ -371,7 +400,7 @@ export function PrintEjectModal({
       {/* Top minimal spec readout */}
       <div className="pointer-events-none text-[10px] font-mono tracking-[0.14em] uppercase text-[#7A7A82]">
         {inkMode
-          ? 'INK MODE // DRAW ON PRINT'
+          ? 'DRAW MODE // DRAW ON PRINT'
           : stickerMode
             ? 'STICKER STUDIO // TAP TO PLACE · DRAG TO MOVE'
             : `PRINT READY // ${artifact.width} × ${artifact.height}`}
@@ -425,6 +454,17 @@ export function PrintEjectModal({
               onChange={handleUpdateSticker}
               onDelete={handleDeleteSticker}
             />
+
+            {/* Live DATE preview overlay when toggled in review bar */}
+            {dateStampMode !== 'off' && dateStampMode !== 'meta' && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-[3.6%] right-[3.8%] font-mono font-semibold text-[#FF6B1A] text-[clamp(10px,2.2vw,16px)] tracking-[0.06em]"
+                style={{ textShadow: '0 0 8px rgba(255,90,0,0.65)' }}
+              >
+                {getDateStampText(dateStampMode)}
+              </div>
+            )}
 
             {/* Dynamic specular paper sheen tracking tilt (hidden while editing INK or STICKERS) */}
             {!tiltPaused && (
@@ -545,7 +585,7 @@ export function PrintEjectModal({
               strokeWidth={1.5}
               className={inkMode ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
             />
-            <span>INK</span>
+            <span>DRAW</span>
           </button>
 
           <button
@@ -571,6 +611,28 @@ export function PrintEjectModal({
             />
             <span>STICKERS</span>
           </button>
+
+          {onCycleDateStamp && (
+            <button
+              type="button"
+              onClick={onCycleDateStamp}
+              title="Toggle date stamp (OFF / TODAY / '98)"
+              className={`h-9 px-3.5 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.14em] uppercase transition-colors cursor-pointer ${
+                dateStampMode !== 'off'
+                  ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                  : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED] hover:border-white/[0.28]'
+              }`}
+            >
+              <Calendar
+                size={11}
+                strokeWidth={1.5}
+                className={dateStampMode !== 'off' ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
+              />
+              <span>
+                {dateStampMode === 'today' ? 'TODAY' : dateStampMode === '98' ? "'98" : 'DATE'}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
