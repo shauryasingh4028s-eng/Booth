@@ -274,10 +274,10 @@ export function TopBar({
               type="button"
               onClick={onDiscard}
               aria-label="Retake photos"
-              className="h-8 px-3 py-1.5 flex items-center gap-1.5 rounded-[4px] bg-[#141416] border border-white/[0.08] text-[#7A7A82] hover:border-[#FF4D00] hover:text-[#FF4D00] transition-colors font-mono text-[11px] tracking-wider uppercase cursor-pointer"
+              className="min-h-[36px] md:min-h-0 h-8 px-2.5 sm:px-3 py-1.5 flex items-center gap-1.5 rounded-[4px] bg-[#141416] border border-white/[0.12] text-[#F2F1ED] hover:border-[#FF4D00] hover:text-[#FF4D00] transition-colors font-mono text-[10px] sm:text-[11px] tracking-wider uppercase cursor-pointer"
             >
               <Trash2 size={11} strokeWidth={1.5} />
-              <span className="hidden sm:inline">RETAKE</span>
+              <span>RETAKE</span>
             </button>
           )}
 

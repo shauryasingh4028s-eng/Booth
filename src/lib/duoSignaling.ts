@@ -25,7 +25,8 @@ export type DuoSignalEvent =
   | { type: 'countdown-start'; payload: CountdownPayload }
   | { type: 'surprise-progress'; count: number; total: number; ready: boolean }
   | { type: 'retake-row'; row: number }
-  | { type: 'duo-discard' };
+  | { type: 'duo-discard' }
+  | { type: 'duo-retake' };
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Calendar, Download, PenTool, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { Calendar, Download, Frame, PenTool, RotateCcw, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import { isTouchMobileDevice, type ExportArtifact } from '../engine/exportPipeline';
 import { soundEngine } from '../audio/soundEngine';
 import type { DateStampMode } from '../frames/types';
+import type { PhotographicFrameLayoutId } from '../data/frames';
+import { FrameTray } from './FrameTray';
 import {
   drawStickersToContext,
   StickerLayer,
@@ -70,9 +72,13 @@ interface PrintEjectModalProps {
   artifact: ExportArtifact | null;
   initialStickers?: PlacedSticker[];
   onStickersChange?: (next: PlacedSticker[]) => void;
+  photoFrameLayout?: PhotographicFrameLayoutId | null;
+  selectedPhotoFrameId?: string;
+  onSelectPhotoFrame?: (frameId: string) => void;
   dateStampMode?: DateStampMode;
   onCycleDateStamp?: () => void;
   onDownload: (overrideArtifact?: ExportArtifact) => void;
+  onRetake?: () => void;
   onClose: () => void;
 }
 
@@ -91,9 +97,13 @@ export function PrintEjectModal({
   artifact,
   initialStickers,
   onStickersChange,
+  photoFrameLayout = null,
+  selectedPhotoFrameId = 'classic',
+  onSelectPhotoFrame,
   dateStampMode = 'off',
   onCycleDateStamp,
   onDownload,
+  onRetake,
   onClose,
 }: PrintEjectModalProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -103,27 +113,41 @@ export function PrintEjectModal({
   const targetRef = useRef({ rx: 0, ry: 0, gx: 50, gy: 50 });
   const currentRef = useRef({ rx: 0, ry: 0, gx: 50, gy: 50 });
   const drawingRef = useRef<InkStroke | null>(null);
+  const wasOpenRef = useRef(false);
 
   const [inkMode, setInkMode] = useState(false);
   const [inkColor, setInkColor] = useState(INK_SWATCHES[0].color);
   const [strokes, setStrokes] = useState<InkStroke[]>([]);
 
   const [stickerMode, setStickerMode] = useState(false);
+  const [frameMode, setFrameMode] = useState(false);
   const [stickers, setStickers] = useState<PlacedSticker[]>([]);
   const [selectedStickerUid, setSelectedStickerUid] = useState<string | null>(null);
 
-  const tiltPaused = inkMode || stickerMode;
+  const tiltPaused = inkMode || stickerMode || frameMode;
 
-  // Reset ink & sticker state whenever a new print artifact is opened
+  // Reset editor state when modal opens/closes (but preserve state when switching frames in-place)
   useEffect(() => {
-    setInkMode(false);
-    setStrokes([]);
-    drawingRef.current = null;
-    setStickerMode(false);
-    setStickers(initialStickers ?? []);
-    setSelectedStickerUid(null);
+    const isOpen = Boolean(artifact);
+    if (isOpen && !wasOpenRef.current) {
+      setInkMode(false);
+      setStrokes([]);
+      drawingRef.current = null;
+      setStickerMode(false);
+      setFrameMode(false);
+      setStickers(initialStickers ?? []);
+      setSelectedStickerUid(null);
+    } else if (!isOpen) {
+      setInkMode(false);
+      setStrokes([]);
+      drawingRef.current = null;
+      setStickerMode(false);
+      setFrameMode(false);
+      setSelectedStickerUid(null);
+    }
+    wasOpenRef.current = isOpen;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [artifact?.objectUrl]);
+  }, [Boolean(artifact)]);
 
   // Close on Escape (deselects sticker first if one is selected)
   useEffect(() => {
@@ -403,7 +427,9 @@ export function PrintEjectModal({
           ? 'DRAW MODE // DRAW ON PRINT'
           : stickerMode
             ? 'STICKER STUDIO // TAP TO PLACE · DRAG TO MOVE'
-            : `PRINT READY // ${artifact.width} × ${artifact.height}`}
+            : frameMode
+              ? 'FRAME STUDIO // SELECT BORDER'
+              : `PRINT READY // ${artifact.width} × ${artifact.height}`}
       </div>
 
       {/* Center 3D Ejected Print Stage */}
@@ -418,11 +444,19 @@ export function PrintEjectModal({
           <div
             ref={cardRef}
             className="relative max-h-[62dvh] max-w-[86vw] sm:max-w-[70vw] rounded-[2px] overflow-hidden will-change-transform"
-            style={{
-              transform: 'rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg))',
-              transformStyle: 'preserve-3d',
-              boxShadow: '0 28px 60px rgba(0,0,0,0.75)',
-            }}
+            style={
+              selectedPhotoFrameId !== 'classic'
+                ? {
+                    transform: 'rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg))',
+                    transformStyle: 'preserve-3d',
+                    filter: 'drop-shadow(0 24px 48px rgba(0,0,0,0.78))',
+                  }
+                : {
+                    transform: 'rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg))',
+                    transformStyle: 'preserve-3d',
+                    boxShadow: '0 28px 60px rgba(0,0,0,0.75)',
+                  }
+            }
           >
             <img
               ref={imgRef}
@@ -487,6 +521,14 @@ export function PrintEjectModal({
         className="w-full flex flex-col items-center gap-3 shrink-0"
         onClick={(e) => e.stopPropagation()}
       >
+        {frameMode && photoFrameLayout && onSelectPhotoFrame && (
+          <FrameTray
+            layoutId={photoFrameLayout}
+            selectedFrameId={selectedPhotoFrameId}
+            onSelectFrame={onSelectPhotoFrame}
+          />
+        )}
+
         {stickerMode && (
           <StickerTray
             onAddSticker={handleAddSticker}
@@ -566,10 +608,40 @@ export function PrintEjectModal({
         )}
 
         <div className="flex items-center gap-2 flex-wrap justify-center">
+          {photoFrameLayout && onSelectPhotoFrame && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playTick();
+                setInkMode(false);
+                setStickerMode(false);
+                setSelectedStickerUid(null);
+                setFrameMode((prev) => !prev);
+              }}
+              className={`h-9 px-3.5 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.14em] uppercase transition-colors cursor-pointer ${
+                frameMode || selectedPhotoFrameId !== 'classic'
+                  ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                  : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED] hover:border-white/[0.28]'
+              }`}
+            >
+              <Frame
+                size={11}
+                strokeWidth={1.5}
+                className={
+                  frameMode || selectedPhotoFrameId !== 'classic'
+                    ? 'text-[#FF4D00]'
+                    : 'text-[#7A7A82]'
+                }
+              />
+              <span>FRAMES</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
               soundEngine.playTick();
+              setFrameMode(false);
               setStickerMode(false);
               setSelectedStickerUid(null);
               setInkMode((prev) => !prev);
@@ -593,6 +665,7 @@ export function PrintEjectModal({
             onClick={() => {
               soundEngine.playTick();
               setInkMode(false);
+              setFrameMode(false);
               setStickerMode((prev) => {
                 if (prev) setSelectedStickerUid(null);
                 return !prev;
@@ -631,6 +704,26 @@ export function PrintEjectModal({
               <span>
                 {dateStampMode === 'today' ? 'TODAY' : dateStampMode === '98' ? "'98" : 'DATE'}
               </span>
+            </button>
+          )}
+
+          {onRetake && (
+            <button
+              type="button"
+              onClick={() => {
+                setInkMode(false);
+                setStickerMode(false);
+                setFrameMode(false);
+                setStrokes([]);
+                setStickers([]);
+                setSelectedStickerUid(null);
+                onRetake();
+              }}
+              aria-label="Retake photos"
+              className="h-9 px-3.5 flex items-center gap-1.5 rounded-[4px] bg-[#141416] border border-white/[0.14] text-[#F2F1ED] text-[10px] font-mono tracking-[0.14em] uppercase hover:border-[#FF4D00] hover:text-[#FF4D00] transition-colors cursor-pointer"
+            >
+              <RotateCcw size={11} strokeWidth={1.5} />
+              <span>RETAKE</span>
             </button>
           )}
 

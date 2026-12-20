@@ -13,11 +13,13 @@ import { renderDuoExportArtifact, type DuoLayoutId } from './frames/duoComposer'
 import type { BoothFrameId, FrameOptions } from './frames/types';
 import { BoothWebGLRenderer } from './engine/webglRenderer';
 import {
+  compositeProcessedCanvases,
   downloadOrShareArtifact,
   renderExportArtifact,
   renderFilteredFrame,
   type ExportArtifact,
 } from './engine/exportPipeline';
+import type { PhotographicFrameLayoutId } from './data/frames';
 import { loadImageFromFile, loadSamplePhoto, type LoadedSource } from './utils/samplePhoto';
 import { soundEngine } from './audio/soundEngine';
 import { useFilterCollections } from './hooks/useFilterCollections';
@@ -34,6 +36,8 @@ function sleep(ms: number): Promise<void> {
 export function App() {
   const [sourceMode, setSourceMode] = useState<SourceMode>('upload');
   const [frameId, setFrameId] = useState<BoothFrameId>('full');
+  const [soloPhotoFrameId, setSoloPhotoFrameId] = useState<string>('classic');
+  const processedPrintCanvasesRef = useRef<HTMLCanvasElement[]>([]);
   const [activeTab, setActiveTab] = useState<ControlTabId>('night');
   const [activeFilterId, setActiveFilterId] = useState<string>(FILTERS[0].id);
   const [controls, setControls] = useState<UserControls>({ ...FILTERS[0].defaults });
@@ -120,7 +124,6 @@ export function App() {
 
   // Upload / camera-captured sources (array of 1..4 photos; slot 0 is primary)
   const [sources, setSources] = useState<LoadedSource[]>([]);
-  const [sourcesOrigin, setSourcesOrigin] = useState<'upload' | 'camera'>('upload');
   // Bundled local sample portrait used strictly as default thumbnail preview before upload
   const [sampleThumbSource, setSampleThumbSource] = useState<LoadedSource | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -237,6 +240,7 @@ export function App() {
   const handleFrameChange = useCallback((nextFrame: BoothFrameId) => {
     soundEngine.playTick();
     setManualBurstShots([]);
+    setSoloPhotoFrameId('classic');
     setFrameId(nextFrame);
   }, []);
 
@@ -384,8 +388,7 @@ export function App() {
         });
         setActiveSlotIndex(null);
       } else {
-        setSourcesOrigin('upload');
-        setSources(loaded);
+            setSources(loaded);
       }
     },
     []
@@ -447,8 +450,7 @@ export function App() {
           });
           setActiveSlotIndex(null);
         } else {
-          setSourcesOrigin('upload');
-          setSources([loaded]);
+                setSources([loaded]);
         }
 
         soundEngine.playTick();
@@ -468,7 +470,6 @@ export function App() {
   const handleLoadSample = useCallback(async () => {
     soundEngine.playTick();
     const sample = await loadSamplePhoto();
-    setSourcesOrigin('upload');
     setSources([sample]);
   }, []);
 
@@ -823,8 +824,7 @@ export function App() {
         const base = manualBurstShots.length >= totalShots ? [] : manualBurstShots;
         const nextShots = [...base, frame];
         if (nextShots.length >= totalShots) {
-          setSourcesOrigin('camera');
-          setSources(nextShots);
+            setSources(nextShots);
           setManualBurstShots([]);
           setSourceMode('upload');
         } else {
@@ -850,7 +850,6 @@ export function App() {
       }
       setBurstIndex(null);
       if (captured.length > 0) {
-        setSourcesOrigin('camera');
         setSources(captured);
         setSourceMode('upload');
       }
@@ -862,7 +861,6 @@ export function App() {
       triggerFlash();
       const frame = captureRawVideoFrame();
       if (frame) {
-        setSourcesOrigin('camera');
         setSources([frame]);
         setSourceMode('upload');
       }
@@ -895,7 +893,8 @@ export function App() {
             duoLayout,
             activeFilter,
             controls,
-            { ...frameOptions, dateStampMode: 'off' }
+            { ...frameOptions, dateStampMode: 'off' },
+            duoSession.photoFrameId
           );
           if (artifact) {
             setEjectArtifact((prev) => {
@@ -926,17 +925,19 @@ export function App() {
 
     setTimeout(async () => {
       try {
-        const artifact = await renderExportArtifact(
+        const result = await renderExportArtifact(
           exportSources,
           activeFilter,
           controls,
           frameId,
-          { ...frameOptions, dateStampMode: 'off' }
+          { ...frameOptions, dateStampMode: 'off' },
+          soloPhotoFrameId
         );
-        if (artifact) {
+        if (result) {
+          processedPrintCanvasesRef.current = result.processedCanvases;
           setEjectArtifact((prev) => {
             if (prev) URL.revokeObjectURL(prev.objectUrl);
-            return artifact;
+            return result.artifact;
           });
         }
       } catch (err) {
@@ -953,20 +954,74 @@ export function App() {
     duoSession.isComplete,
     duoSession.rows,
     duoSession.shotCount,
+    duoSession.photoFrameId,
     duoLayout,
     captureRawVideoFrame,
     activeFilter,
     controls,
     frameId,
     frameOptions,
+    soloPhotoFrameId,
   ]);
 
   const handleCloseEject = useCallback(() => {
+    processedPrintCanvasesRef.current = [];
+    setSoloPhotoFrameId('classic');
     setEjectArtifact((prev) => {
       if (prev) URL.revokeObjectURL(prev.objectUrl);
       return null;
     });
   }, []);
+
+  const handleSelectPhotoFrameInModal = useCallback(
+    async (nextPhotoFrameId: string) => {
+      if (sourceMode === 'duo') {
+        duoSession.setPhotoFrameId(nextPhotoFrameId);
+        const artifact = await renderDuoExportArtifact(
+          duoSession.rows,
+          duoSession.shotCount,
+          duoLayout,
+          activeFilter,
+          controls,
+          { ...frameOptions, dateStampMode: 'off' },
+          nextPhotoFrameId
+        );
+        if (artifact) {
+          setEjectArtifact((prev) => {
+            if (prev) URL.revokeObjectURL(prev.objectUrl);
+            return artifact;
+          });
+        }
+        return;
+      }
+
+      setSoloPhotoFrameId(nextPhotoFrameId);
+      const cached = processedPrintCanvasesRef.current;
+      if (cached.length === 0) return;
+      const artifact = await compositeProcessedCanvases(
+        cached,
+        activeFilter.id,
+        frameId,
+        { ...frameOptions, dateStampMode: 'off' },
+        nextPhotoFrameId
+      );
+      if (artifact) {
+        setEjectArtifact((prev) => {
+          if (prev) URL.revokeObjectURL(prev.objectUrl);
+          return artifact;
+        });
+      }
+    },
+    [
+      sourceMode,
+      duoSession,
+      duoLayout,
+      activeFilter,
+      controls,
+      frameOptions,
+      frameId,
+    ]
+  );
 
   const handleDownloadArtifact = useCallback(
     (overrideArtifact?: ExportArtifact) => {
@@ -983,7 +1038,7 @@ export function App() {
       ? duoSession.capturedCount > 0
       : sourceMode === 'camera'
         ? manualBurstShots.length > 0
-        : sourcesOrigin === 'camera' && sources.length > 0;
+        : sources.length > 0;
 
   const handleDiscardCamera = useCallback(() => {
     if (!canDiscardCamera) return;
@@ -1001,12 +1056,13 @@ export function App() {
     soundEngine.playTick();
     setManualBurstShots([]);
     setRetakeSlotIndex(null);
-    if (sourceMode === 'upload' && sourcesOrigin === 'camera') {
+    setSoloPhotoFrameId('classic');
+    processedPrintCanvasesRef.current = [];
+    if (sourceMode === 'upload') {
       setSources([]);
-      setSourcesOrigin('upload');
-      setSourceMode('camera');
+        setSourceMode('camera');
     }
-  }, [canDiscardCamera, sourceMode, sourcesOrigin, duoSession]);
+  }, [canDiscardCamera, sourceMode, duoSession]);
 
   // Delete / Backspace triggers DISCARD when camera captures exist (ignored in inputs & INK modal)
   useEffect(() => {
@@ -1154,9 +1210,25 @@ export function App() {
         artifact={ejectArtifact}
         initialStickers={sourceMode === 'duo' ? duoSession.stickers : undefined}
         onStickersChange={sourceMode === 'duo' ? duoSession.setStickers : undefined}
+        photoFrameLayout={
+          (sourceMode === 'duo'
+            ? duoLayout === 'split-4-cut' && duoSession.shotCount === 4
+              ? '4-strip'
+              : null
+            : frameId === '4-cut'
+              ? '4-strip'
+              : frameId === 'polaroid'
+                ? 'polaroid'
+                : null) as PhotographicFrameLayoutId | null
+        }
+        selectedPhotoFrameId={
+          sourceMode === 'duo' ? duoSession.photoFrameId : soloPhotoFrameId
+        }
+        onSelectPhotoFrame={handleSelectPhotoFrameInModal}
         dateStampMode={frameOptions.dateStampMode}
         onCycleDateStamp={handleCycleDateStamp}
         onDownload={handleDownloadArtifact}
+        onRetake={handleDiscardCamera}
         onClose={handleCloseEject}
       />
       <OnboardingTutorial

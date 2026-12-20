@@ -2,6 +2,8 @@ import type { FilterDefinition, UserControls } from '../filters/types';
 import type { FrameOptions } from './types';
 import type { DuoShotCount } from '../lib/duoSignaling';
 import type { DuoRow } from '../lib/useDuoSession';
+import { getFrameLayout, loadPhotographicFrameImage } from '../data/frames';
+import { drawCoverCrop } from './photographicComposer';
 import { BoothWebGLRenderer } from '../engine/webglRenderer';
 import { renderFilteredFrame, type ExportArtifact } from '../engine/exportPipeline';
 
@@ -45,7 +47,7 @@ function getTodayStamp(): string {
   return `${y}.${m}.${d}`;
 }
 
-export function renderDuoStripToCanvas(
+export async function renderDuoStripToCanvas(
   renderer: BoothWebGLRenderer,
   rows: DuoRow[],
   shotCount: DuoShotCount,
@@ -54,8 +56,90 @@ export function renderDuoStripToCanvas(
   controls: UserControls,
   frameOptions: FrameOptions,
   targetCanvas: HTMLCanvasElement,
-  maxDimension: number
-): { width: number; height: number } {
+  maxDimension: number,
+  photoFrameId = 'classic'
+): Promise<{ width: number; height: number }> {
+  // Photographic 4-strip frame compositing for DUO 4-SHOT strip
+  if (
+    photoFrameId !== 'classic' &&
+    layout === 'split-4-cut' &&
+    shotCount === 4
+  ) {
+    const frameLayout = getFrameLayout(photoFrameId, '4-strip');
+    const frameImg = await loadPhotographicFrameImage(photoFrameId, '4-strip');
+    if (frameLayout && frameImg) {
+      const scaleMult = maxDimension >= 1200 ? 2 : 1;
+      const W = frameLayout.width * scaleMult;
+      const H = frameLayout.height * scaleMult;
+      targetCanvas.width = W;
+      targetCanvas.height = H;
+      const fctx = targetCanvas.getContext('2d');
+      if (!fctx) return { width: W, height: H };
+
+      fctx.clearRect(0, 0, W, H);
+      const seamW = Math.max(2, Math.round(2 * scaleMult));
+
+      for (let i = 0; i < 4; i++) {
+        const slot = frameLayout.slots[i];
+        const row = rows[i];
+        const sx = slot.x * W;
+        const sy = slot.y * H;
+        const sw = slot.w * W;
+        const sh = slot.h * H;
+
+        const bx = sx - 2;
+        const by = sy - 2;
+        const bw = sw + 4;
+        const bh = sh + 4;
+        const cellW = Math.floor((bw - seamW) / 2);
+
+        fctx.save();
+        fctx.beginPath();
+        fctx.rect(bx, by, bw, bh);
+        fctx.clip();
+
+        fctx.fillStyle = '#141416';
+        fctx.fillRect(bx, by, bw, bh);
+
+        if (row?.local) {
+          const processedL = renderFilteredFrame(
+            renderer,
+            row.local.canvas,
+            row.local.width,
+            row.local.height,
+            filter,
+            controls,
+            frameOptions,
+            { maxDimension: Math.min(1200, maxDimension), time: 0.42, slotSeed: i * 2 }
+          );
+          drawCoverCrop(fctx, processedL, bx, by, cellW, bh);
+        }
+
+        const rx = bx + cellW + seamW;
+        if (row?.remote) {
+          const processedR = renderFilteredFrame(
+            renderer,
+            row.remote.canvas,
+            row.remote.width,
+            row.remote.height,
+            filter,
+            controls,
+            frameOptions,
+            { maxDimension: Math.min(1200, maxDimension), time: 0.42, slotSeed: i * 2 + 1 }
+          );
+          drawCoverCrop(fctx, processedR, rx, by, bw - cellW - seamW, bh);
+        }
+
+        fctx.fillStyle = '#0B0B0C';
+        fctx.fillRect(bx + cellW, by, seamW, bh);
+        fctx.restore();
+      }
+
+      fctx.drawImage(frameImg, 0, 0, W, H);
+      return { width: W, height: H };
+    }
+  }
+
   const isStory = layout === 'story-duo';
   const isSingle = shotCount === 1;
 
@@ -174,14 +258,15 @@ export async function renderDuoExportArtifact(
   layout: DuoLayoutId,
   filter: FilterDefinition,
   controls: UserControls,
-  frameOptions: FrameOptions
+  frameOptions: FrameOptions,
+  photoFrameId = 'classic'
 ): Promise<ExportArtifact | null> {
   const renderer = new BoothWebGLRenderer();
   const outCanvas = document.createElement('canvas');
   let dims = { width: 0, height: 0 };
 
   try {
-    dims = renderDuoStripToCanvas(
+    dims = await renderDuoStripToCanvas(
       renderer,
       rows,
       shotCount,
@@ -190,7 +275,8 @@ export async function renderDuoExportArtifact(
       controls,
       frameOptions,
       outCanvas,
-      layout === 'story-duo' ? 1920 : shotCount === 1 ? 1800 : 1440
+      layout === 'story-duo' ? 1920 : shotCount === 1 ? 1800 : 1440,
+      photoFrameId
     );
   } finally {
     renderer.dispose();

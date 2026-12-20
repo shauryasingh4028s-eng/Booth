@@ -1,0 +1,628 @@
+{
+  "version": "2.0.0",
+  "generated": "2026-12-20",
+  "canvas": {
+    "4-strip": {
+      "width": 600,
+      "height": 1800
+    },
+    "polaroid": {
+      "width": 1080,
+      "height": 1350
+    }
+  },
+  "frames": [
+    {
+      "id": "hollywood",
+      "label": "HOLLYWOOD",
+      "category": "cinema",
+      "layouts": {
+        "4-strip": {
+          "file": "4-strip/hollywood.png",
+          "width": 600,
+          "height": 1800,
+          "slots": [
+            {
+              "x": 0.09,
+              "y": 0.0667,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.2778,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.4889,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.7,
+              "w": 0.82,
+              "h": 0.1944
+            }
+          ]
+        },
+        "polaroid": {
+          "file": "polaroid/hollywood.png",
+          "width": 1080,
+          "height": 1350,
+          "slots": [
+            {
+              "x": 0.0833,
+              "y": 0.0815,
+              "w": 0.8333,
+              "h": 0.6815
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "web-comic",
+      "label": "WEB COMIC",
+      "category": "comic",
+      "layouts": {
+        "4-strip": {
+          "file": "4-strip/web-comic.png",
+          "width": 600,
+          "height": 1800,
+          "slots": [
+            {
+              "x": 0.09,
+              "y": 0.0667,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.2778,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.4889,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.7,
+              "w": 0.82,
+              "h": 0.1944
+            }
+          ]
+        },
+        "polaroid": {
+          "file": "polaroid/web-comic.png",
+          "width": 1080,
+          "height": 1350,
+          "slots": [
+            {
+              "x": 0.0833,
+              "y": 0.0815,
+              "w": 0.8333,
+              "h": 0.6815
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "kitty-ribbon",
+      "label": "KITTY RIBBON",
+      "category": "coquette",
+      "layouts": {
+        "4-strip": {
+          "file": "4-strip/kitty-ribbon.png",
+          "width": 600,
+          "height": 1800,
+          "slots": [
+            {
+              "x": 0.09,
+              "y": 0.0667,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.2778,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.4889,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.7,
+              "w": 0.82,
+              "h": 0.1944
+            }
+          ]
+        },
+        "polaroid": {
+          "file": "polaroid/kitty-ribbon.png",
+          "width": 1080,
+          "height": 1350,
+          "slots": [
+            {
+              "x": 0.0833,
+              "y": 0.0815,
+              "w": 0.8333,
+              "h": 0.6815
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "now-playing",
+      "label": "NOW PLAYING",
+      "category": "music",
+      "layouts": {
+        "4-strip": {
+          "file": "4-strip/now-playing.png",
+          "width": 600,
+          "height": 1800,
+          "slots": [
+            {
+              "x": 0.09,
+              "y": 0.0667,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.2778,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.4889,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.7,
+              "w": 0.82,
+              "h": 0.1944
+            }
+          ]
+        },
+        "polaroid": {
+          "file": "polaroid/now-playing.png",
+          "width": 1080,
+          "height": 1350,
+          "slots": [
+            {
+              "x": 0.0833,
+              "y": 0.0815,
+              "w": 0.8333,
+              "h": 0.6815
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "old-money",
+      "label": "OLD MONEY",
+      "category": "editorial",
+      "layouts": {
+        "4-strip": {
+          "file": "4-strip/old-money.png",
+          "width": 600,
+          "height": 1800,
+          "slots": [
+            {
+              "x": 0.09,
+              "y": 0.0667,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.2778,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.4889,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.7,
+              "w": 0.82,
+              "h": 0.1944
+            }
+          ]
+        },
+        "polaroid": {
+          "file": "polaroid/old-money.png",
+          "width": 1080,
+          "height": 1350,
+          "slots": [
+            {
+              "x": 0.0833,
+              "y": 0.0815,
+              "w": 0.8333,
+              "h": 0.6815
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "thermal-receipt",
+      "label": "THERMAL RECEIPT",
+      "category": "receipt",
+      "layouts": {
+        "4-strip": {
+          "file": "4-strip/thermal-receipt.png",
+          "width": 600,
+          "height": 1800,
+          "slots": [
+            {
+              "x": 0.09,
+              "y": 0.0667,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.2778,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.4889,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.7,
+              "w": 0.82,
+              "h": 0.1944
+            }
+          ]
+        },
+        "polaroid": {
+          "file": "polaroid/thermal-receipt.png",
+          "width": 1080,
+          "height": 1350,
+          "slots": [
+            {
+              "x": 0.0833,
+              "y": 0.0815,
+              "w": 0.8333,
+              "h": 0.6815
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "y2k-chrome",
+      "label": "Y2K CHROME",
+      "category": "y2k",
+      "layouts": {
+        "4-strip": {
+          "file": "4-strip/y2k-chrome.png",
+          "width": 600,
+          "height": 1800,
+          "slots": [
+            {
+              "x": 0.09,
+              "y": 0.0667,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.2778,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.4889,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.7,
+              "w": 0.82,
+              "h": 0.1944
+            }
+          ]
+        },
+        "polaroid": {
+          "file": "polaroid/y2k-chrome.png",
+          "width": 1080,
+          "height": 1350,
+          "slots": [
+            {
+              "x": 0.0833,
+              "y": 0.0815,
+              "w": 0.8333,
+              "h": 0.6815
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "cafe-date",
+      "label": "CAFE DATE",
+      "category": "scrapbook",
+      "layouts": {
+        "4-strip": {
+          "file": "4-strip/cafe-date.png",
+          "width": 600,
+          "height": 1800,
+          "slots": [
+            {
+              "x": 0.09,
+              "y": 0.0667,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.2778,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.4889,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.7,
+              "w": 0.82,
+              "h": 0.1944
+            }
+          ]
+        },
+        "polaroid": {
+          "file": "polaroid/cafe-date.png",
+          "width": 1080,
+          "height": 1350,
+          "slots": [
+            {
+              "x": 0.0833,
+              "y": 0.0815,
+              "w": 0.8333,
+              "h": 0.6815
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "disco-nights",
+      "label": "DISCO NIGHTS",
+      "category": "party",
+      "layouts": {
+        "4-strip": {
+          "file": "4-strip/disco-nights.png",
+          "width": 600,
+          "height": 1800,
+          "slots": [
+            {
+              "x": 0.09,
+              "y": 0.0667,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.2778,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.4889,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.7,
+              "w": 0.82,
+              "h": 0.1944
+            }
+          ]
+        },
+        "polaroid": {
+          "file": "polaroid/disco-nights.png",
+          "width": 1080,
+          "height": 1350,
+          "slots": [
+            {
+              "x": 0.0833,
+              "y": 0.0815,
+              "w": 0.8333,
+              "h": 0.6815
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "vintage-lace",
+      "label": "VINTAGE LACE",
+      "category": "vintage",
+      "layouts": {
+        "4-strip": {
+          "file": "4-strip/vintage-lace.png",
+          "width": 600,
+          "height": 1800,
+          "slots": [
+            {
+              "x": 0.09,
+              "y": 0.0667,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.2778,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.4889,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.7,
+              "w": 0.82,
+              "h": 0.1944
+            }
+          ]
+        },
+        "polaroid": {
+          "file": "polaroid/vintage-lace.png",
+          "width": 1080,
+          "height": 1350,
+          "slots": [
+            {
+              "x": 0.0833,
+              "y": 0.0815,
+              "w": 0.8333,
+              "h": 0.6815
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "film-35mm",
+      "label": "FILM 35MM",
+      "category": "analog",
+      "layouts": {
+        "4-strip": {
+          "file": "4-strip/film-35mm.png",
+          "width": 600,
+          "height": 1800,
+          "slots": [
+            {
+              "x": 0.09,
+              "y": 0.0667,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.2778,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.4889,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.7,
+              "w": 0.82,
+              "h": 0.1944
+            }
+          ]
+        },
+        "polaroid": {
+          "file": "polaroid/film-35mm.png",
+          "width": 1080,
+          "height": 1350,
+          "slots": [
+            {
+              "x": 0.0833,
+              "y": 0.0815,
+              "w": 0.8333,
+              "h": 0.6815
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "photoism-chic",
+      "label": "PHOTOISM CHIC",
+      "category": "minimal",
+      "layouts": {
+        "4-strip": {
+          "file": "4-strip/photoism-chic.png",
+          "width": 600,
+          "height": 1800,
+          "slots": [
+            {
+              "x": 0.09,
+              "y": 0.0667,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.2778,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.4889,
+              "w": 0.82,
+              "h": 0.1944
+            },
+            {
+              "x": 0.09,
+              "y": 0.7,
+              "w": 0.82,
+              "h": 0.1944
+            }
+          ]
+        },
+        "polaroid": {
+          "file": "polaroid/photoism-chic.png",
+          "width": 1080,
+          "height": 1350,
+          "slots": [
+            {
+              "x": 0.0833,
+              "y": 0.0815,
+              "w": 0.8333,
+              "h": 0.6815
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import type { FilterDefinition, UserControls } from '../filters/types';
 import type { BoothFrameId, FrameOptions } from '../frames/types';
 import { FRAMES_BY_ID } from '../frames/registry';
+import { compositePhotographicSoloFrame } from '../frames/photographicComposer';
 import { BoothWebGLRenderer } from './webglRenderer';
 import { applyCanvasPostProcess } from './canvasPostProcess';
 
@@ -90,28 +91,88 @@ function triggerDownload(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+export async function compositeProcessedCanvases(
+  processedCanvases: HTMLCanvasElement[],
+  filterId: string,
+  frameId: BoothFrameId,
+  frameOptions: FrameOptions,
+  photoFrameId = 'classic'
+): Promise<ExportArtifact | null> {
+  if (processedCanvases.length === 0) return null;
+
+  const MAX_EXPORT_DIM = 3840;
+  const finalCanvas = document.createElement('canvas');
+  const ctx = finalCanvas.getContext('2d');
+  if (!ctx) throw new Error('Could not acquire 2D export context');
+
+  let width = 0;
+  let height = 0;
+
+  if (
+    photoFrameId !== 'classic' &&
+    (frameId === 'polaroid' || frameId === '4-cut')
+  ) {
+    const layoutId = frameId === '4-cut' ? '4-strip' : 'polaroid';
+    const dims = await compositePhotographicSoloFrame(
+      ctx,
+      processedCanvases,
+      layoutId,
+      photoFrameId,
+      2
+    );
+    if (dims) {
+      width = dims.width;
+      height = dims.height;
+    }
+  }
+
+  if (width === 0 || height === 0) {
+    const frameDef = FRAMES_BY_ID[frameId];
+    const dims = frameDef.render(ctx, processedCanvases, frameOptions, MAX_EXPORT_DIM);
+    width = dims.width;
+    height = dims.height;
+  }
+
+  const timestamp = new Date()
+    .toISOString()
+    .replace(/[-:T]/g, '')
+    .slice(0, 14);
+  const filename = `booth-${filterId}-${timestamp}.png`;
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    finalCanvas.toBlob((b) => resolve(b), 'image/png')
+  );
+  if (!blob) return null;
+
+  return {
+    blob,
+    filename,
+    objectUrl: URL.createObjectURL(blob),
+    width,
+    height,
+  };
+}
+
 /**
- * Full-resolution offscreen render (up to 3840px, or exact 1080x1920 for STORY)
- * returning a PNG Blob + objectUrl for Print Ejection preview and download/share.
+ * Full-resolution offscreen render (up to 3840px, or exact 1080x1920 for STORY,
+ * or 2x photographic frame dimensions) returning a PNG Blob + objectUrl.
  */
 export async function renderExportArtifact(
   sources: Array<{ element: HTMLImageElement | HTMLCanvasElement; width: number; height: number }>,
   filter: FilterDefinition,
   controls: UserControls,
   frameId: BoothFrameId,
-  frameOptions: FrameOptions
-): Promise<ExportArtifact | null> {
+  frameOptions: FrameOptions,
+  photoFrameId = 'classic'
+): Promise<{ artifact: ExportArtifact; processedCanvases: HTMLCanvasElement[] } | null> {
   if (sources.length === 0) return null;
 
   const renderer = new BoothWebGLRenderer();
-  let blob: Blob | null = null;
-  let filename = '';
-  let width = 0;
-  let height = 0;
+  let processedCanvases: HTMLCanvasElement[] = [];
 
   try {
     const MAX_EXPORT_DIM = 3840;
-    const processedCanvases = sources.map((src, idx) =>
+    processedCanvases = sources.map((src, idx) =>
       renderFilteredFrame(
         renderer,
         src.element,
@@ -123,37 +184,19 @@ export async function renderExportArtifact(
         { maxDimension: MAX_EXPORT_DIM, time: 0.42, slotSeed: idx }
       )
     );
-
-    const finalCanvas = document.createElement('canvas');
-    const ctx = finalCanvas.getContext('2d');
-    if (!ctx) throw new Error('Could not acquire 2D export context');
-
-    const frameDef = FRAMES_BY_ID[frameId];
-    const dims = frameDef.render(ctx, processedCanvases, frameOptions, MAX_EXPORT_DIM);
-    width = dims.width;
-    height = dims.height;
-
-    const timestamp = new Date()
-      .toISOString()
-      .replace(/[-:T]/g, '')
-      .slice(0, 14);
-    filename = `booth-${filter.id}-${timestamp}.png`;
-
-    blob = await new Promise<Blob | null>((resolve) =>
-      finalCanvas.toBlob((b) => resolve(b), 'image/png')
-    );
   } finally {
     renderer.dispose();
   }
 
-  if (!blob) return null;
-  return {
-    blob,
-    filename,
-    objectUrl: URL.createObjectURL(blob),
-    width,
-    height,
-  };
+  const artifact = await compositeProcessedCanvases(
+    processedCanvases,
+    filter.id,
+    frameId,
+    frameOptions,
+    photoFrameId
+  );
+  if (!artifact) return null;
+  return { artifact, processedCanvases };
 }
 
 /**

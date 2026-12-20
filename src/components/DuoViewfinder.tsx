@@ -11,9 +11,9 @@ import {
   Eye,
   EyeOff,
   LogOut,
-  Trash2,
   Sticker,
   Calendar,
+  Frame,
 } from 'lucide-react';
 import { generateRoomCode, normalizeRoomCode } from '../lib/duoSignaling';
 import type { UseDuoSessionReturn } from '../lib/useDuoSession';
@@ -24,6 +24,7 @@ import { BoothWebGLRenderer } from '../engine/webglRenderer';
 import { renderFilteredFrame } from '../engine/exportPipeline';
 import { soundEngine } from '../audio/soundEngine';
 import { StickerLayer, StickerTray, type PlacedSticker } from './StickerLayer';
+import { FrameTray } from './FrameTray';
 
 interface DuoViewfinderProps {
   session: UseDuoSessionReturn;
@@ -51,6 +52,7 @@ export function DuoViewfinder({
   const [ringLight, setRingLight] = useState(false);
   const [showReview, setShowReview] = useState(false);
   const [stickerMode, setStickerMode] = useState(false);
+  const [frameMode, setFrameMode] = useState(false);
   const [selectedStickerUid, setSelectedStickerUid] = useState<string | null>(null);
 
   const localVideoElRef = useRef<HTMLVideoElement | null>(null);
@@ -70,11 +72,12 @@ export function DuoViewfinder({
     }
   }, [session.isComplete]);
 
-  // Reset review & sticker editing when leaving room or discarding
+  // Reset review, frame & sticker editing when leaving room or discarding
   useEffect(() => {
     if (session.phase === 'lobby' || !session.isComplete) {
       setShowReview(false);
       setStickerMode(false);
+      setFrameMode(false);
       setSelectedStickerUid(null);
     }
   }, [session.phase, session.isComplete]);
@@ -148,21 +151,40 @@ export function DuoViewfinder({
     };
   }, [session.phase, showReview, rendererRef]);
 
-  // Render live completed Duo strip preview whenever filter/options/layout change
+  // Render live completed Duo strip preview whenever filter/options/layout/frame change
   useEffect(() => {
     if (!showReview || !reviewCanvasRef.current || !rendererRef.current) return;
-    renderDuoStripToCanvas(
-      rendererRef.current,
+    let cancelled = false;
+    const targetCanvas = reviewCanvasRef.current;
+    const renderer = rendererRef.current;
+    void renderDuoStripToCanvas(
+      renderer,
       session.rows,
       session.shotCount,
       duoLayout,
       activeFilter,
       controls,
       frameOptions,
-      reviewCanvasRef.current,
-      960
-    );
-  }, [showReview, session.rows, session.shotCount, duoLayout, activeFilter, controls, frameOptions, rendererRef]);
+      targetCanvas,
+      960,
+      session.photoFrameId
+    ).then(() => {
+      if (cancelled) return;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    showReview,
+    session.rows,
+    session.shotCount,
+    session.photoFrameId,
+    duoLayout,
+    activeFilter,
+    controls,
+    frameOptions,
+    rendererRef,
+  ]);
 
   const buildInviteUrl = (code: string) => {
     const url = new URL(window.location.href);
@@ -570,12 +592,49 @@ export function DuoViewfinder({
                 />
               )}
 
-              {/* Post-shoot DUO review bar: STICKERS + DATE + R1..R4 + RETAKE */}
+              {frameMode && duoLayout === 'split-4-cut' && session.shotCount === 4 && (
+                <FrameTray
+                  layoutId="4-strip"
+                  selectedFrameId={session.photoFrameId}
+                  onSelectFrame={session.setPhotoFrameId}
+                />
+              )}
+
+              {/* Post-shoot DUO review bar: FRAMES + STICKERS + DATE + R1..R4 + RETAKE */}
               <div className="flex items-center gap-1.5 flex-wrap justify-center shrink-0">
+                {duoLayout === 'split-4-cut' && session.shotCount === 4 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playTick();
+                      setStickerMode(false);
+                      setSelectedStickerUid(null);
+                      setFrameMode((prev) => !prev);
+                    }}
+                    className={`h-7 px-2.5 flex items-center gap-1 rounded-[3px] border text-[9px] font-mono tracking-[0.1em] uppercase transition-colors cursor-pointer ${
+                      frameMode || session.photoFrameId !== 'classic'
+                        ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                        : 'border-white/[0.14] bg-[#141416]/90 text-[#F2F1ED] hover:border-[#FF4D00]'
+                    }`}
+                  >
+                    <Frame
+                      size={11}
+                      strokeWidth={1.5}
+                      className={
+                        frameMode || session.photoFrameId !== 'classic'
+                          ? 'text-[#FF4D00]'
+                          : 'text-[#7A7A82]'
+                      }
+                    />
+                    <span>FRAMES</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
                     soundEngine.playTick();
+                    setFrameMode(false);
                     setStickerMode((prev) => {
                       if (prev) setSelectedStickerUid(null);
                       return !prev;
@@ -642,11 +701,12 @@ export function DuoViewfinder({
                   onClick={() => {
                     setShowReview(false);
                     setStickerMode(false);
+                    setFrameMode(false);
                     session.discardSession();
                   }}
-                  className="h-7 px-2.5 flex items-center gap-1 rounded-[3px] border border-white/[0.14] bg-[#141416]/90 text-[9px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#FF4D00] hover:border-[#FF4D00] transition-colors cursor-pointer"
+                  className="h-7 px-2.5 flex items-center gap-1 rounded-[3px] border border-white/[0.16] bg-[#141416]/90 text-[9px] font-mono tracking-[0.1em] uppercase text-[#F2F1ED] hover:text-[#FF4D00] hover:border-[#FF4D00] transition-colors cursor-pointer"
                 >
-                  <Trash2 size={12} strokeWidth={1.5} />
+                  <RotateCcw size={11} strokeWidth={1.5} />
                   <span>RETAKE</span>
                 </button>
               </div>
@@ -760,7 +820,25 @@ export function DuoViewfinder({
                   </span>
                 </button>
 
-                <div className="min-w-[44px] md:min-w-[52px]" />
+                {session.capturedCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStickerMode(false);
+                      setFrameMode(false);
+                      session.discardSession();
+                    }}
+                    disabled={session.isBusy}
+                    title="Retake Duo strip"
+                    aria-label="Retake Duo strip"
+                    className="min-h-[44px] md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-[4px] border border-white/[0.16] bg-[#141416]/90 text-[10px] font-mono tracking-[0.1em] uppercase text-[#F2F1ED] hover:border-[#FF4D00] hover:text-[#FF4D00] backdrop-blur-sm transition-colors cursor-pointer"
+                  >
+                    <RotateCcw size={11} strokeWidth={1.5} />
+                    <span>RETAKE</span>
+                  </button>
+                ) : (
+                  <div className="min-w-[44px] md:min-w-[52px]" />
+                )}
               </div>
             </div>
           )}

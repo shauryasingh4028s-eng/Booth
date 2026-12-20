@@ -8,7 +8,6 @@ import {
   RefreshCw,
   SwitchCamera,
   RotateCcw,
-  Trash2,
 } from 'lucide-react';
 import type { BoothFrameId, StoryFitMode } from '../frames/types';
 import type { SourceMode } from './TopBar';
@@ -453,25 +452,37 @@ export function Viewfinder({
               onClick={onDiscardStrip}
               title="Retake strip"
               aria-label="Retake captured strip"
-              className="h-7 md:h-6 px-2 flex items-center gap-1 rounded-[3px] border border-white/[0.14] bg-[#141416]/90 text-[9px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#FF4D00] hover:border-[#FF4D00] transition-colors cursor-pointer"
+              className="h-7 md:h-6 px-2 flex items-center gap-1 rounded-[3px] border border-white/[0.14] bg-[#141416]/90 text-[9px] font-mono tracking-[0.1em] uppercase text-[#F2F1ED] hover:text-[#FF4D00] hover:border-[#FF4D00] transition-colors cursor-pointer"
             >
-              <Trash2 size={12} strokeWidth={1.5} />
-              <span className="hidden sm:inline">RETAKE</span>
+              <RotateCcw size={11} strokeWidth={1.5} />
+              <span>RETAKE</span>
             </button>
           </div>
         )}
 
-        {/* Upload mode replace photo shortcut */}
+        {/* Upload mode replace photo & RETAKE shortcuts */}
         {sourceMode === 'upload' && hasPhoto && frameId !== '4-cut' && (
-          <button
-            type="button"
-            title="UPLOAD"
-            onClick={() => fileInputRef.current?.click()}
-            className="absolute bottom-2.5 left-3 h-9 md:h-7 px-2.5 flex items-center gap-1.5 rounded-[4px] border border-white/[0.12] bg-[#141416]/85 text-[10px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#F2F1ED] hover:border-white/[0.25] transition-colors cursor-pointer z-10"
-          >
-            <Upload size={11} strokeWidth={1.5} />
-            <span>UPLOAD</span>
-          </button>
+          <div className="absolute bottom-2.5 left-3 flex items-center gap-1.5 z-10">
+            <button
+              type="button"
+              title="UPLOAD"
+              onClick={() => fileInputRef.current?.click()}
+              className="h-9 md:h-7 px-2.5 flex items-center gap-1.5 rounded-[4px] border border-white/[0.12] bg-[#141416]/85 text-[10px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#F2F1ED] hover:border-white/[0.25] transition-colors cursor-pointer"
+            >
+              <Upload size={11} strokeWidth={1.5} />
+              <span>UPLOAD</span>
+            </button>
+            <button
+              type="button"
+              onClick={onDiscardStrip}
+              title="Retake / return to camera"
+              aria-label="Retake photo"
+              className="h-9 md:h-7 px-2.5 flex items-center gap-1.5 rounded-[4px] border border-white/[0.14] bg-[#141416]/90 text-[10px] font-mono tracking-[0.1em] uppercase text-[#F2F1ED] hover:border-[#FF4D00] hover:text-[#FF4D00] transition-colors cursor-pointer"
+            >
+              <RotateCcw size={11} strokeWidth={1.5} />
+              <span>RETAKE</span>
+            </button>
+          </div>
         )}
 
         {/* Bottom-Center: Camera Shutter Bar (44px+ mobile tap targets) */}
@@ -528,6 +539,20 @@ export function Viewfinder({
             >
               <SwitchCamera size={16} strokeWidth={1.5} />
             </button>
+
+            {manualShotCount > 0 && (
+              <button
+                type="button"
+                onClick={onDiscardStrip}
+                disabled={countdown !== null || burstIndex !== null}
+                title="Retake strip"
+                aria-label="Retake partial strip"
+                className="min-h-[44px] md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-[4px] border border-white/[0.16] bg-[#141416]/90 text-[10px] font-mono tracking-[0.1em] uppercase text-[#F2F1ED] hover:border-[#FF4D00] hover:text-[#FF4D00] backdrop-blur-sm transition-colors cursor-pointer"
+              >
+                <RotateCcw size={11} strokeWidth={1.5} />
+                <span>RETAKE</span>
+              </button>
+            )}
           </div>
         )}
 

@@ -190,6 +190,8 @@ export interface UseDuoSessionReturn {
   setStickers: (
     next: PlacedSticker[] | ((prev: PlacedSticker[]) => PlacedSticker[])
   ) => void;
+  photoFrameId: string;
+  setPhotoFrameId: (frameId: string) => void;
   joinRoom: (code: string, isHost?: boolean) => Promise<void>;
   retryConnection: () => Promise<void>;
   leaveRoom: () => Promise<void>;
@@ -220,6 +222,7 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     ready: false,
   });
   const [stickers, setStickersState] = useState<PlacedSticker[]>([]);
+  const [photoFrameId, setPhotoFrameIdState] = useState<string>('classic');
 
   const signalRef = useRef<DuoSignalingHandle | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
@@ -266,6 +269,7 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     setIsBusy(false);
     setRows(createEmptyRows());
     setStickersState([]);
+    setPhotoFrameIdState('classic');
     setLocalSurpriseReady(false);
     setSurpriseRevealed(false);
     setPartnerProgress({ count: 0, total, ready: false });
@@ -399,9 +403,20 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
         try {
           const msg = JSON.parse(ev.data) as
             | ChunkMeta
-            | { type: 'stickers-sync'; stickers: PlacedSticker[] };
+            | { type: 'stickers-sync'; stickers: PlacedSticker[] }
+            | { type: 'frame-sync'; frameId: string }
+            | { type: 'duo-retake' };
           if ('type' in msg && msg.type === 'stickers-sync' && Array.isArray(msg.stickers)) {
             setStickersState(msg.stickers);
+            return;
+          }
+          if ('type' in msg && msg.type === 'frame-sync' && typeof msg.frameId === 'string') {
+            setPhotoFrameIdState(msg.frameId);
+            return;
+          }
+          if ('type' in msg && msg.type === 'duo-retake') {
+            soundEngine.playTick();
+            resetCaptureProgress();
             return;
           }
           if ('kind' in msg && msg.kind === 'frame-meta') {
@@ -936,7 +951,7 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
                 return next;
               });
             }
-          } else if (event.type === 'duo-discard') {
+          } else if (event.type === 'duo-discard' || event.type === 'duo-retake') {
             soundEngine.playTick();
             resetCaptureProgress();
           }
@@ -1031,10 +1046,37 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     []
   );
 
+  const setPhotoFrameId = useCallback((frameId: string) => {
+    setPhotoFrameIdState(frameId);
+    const dc = dcRef.current;
+    if (dc && dc.readyState === 'open') {
+      try {
+        dc.send(JSON.stringify({ type: 'frame-sync', frameId }));
+      } catch {
+        // Gracefully fall back to local-only frame selection
+      }
+    }
+  }, []);
+
   const discardSession = useCallback(() => {
     soundEngine.playTick();
+    const total = shotCountRef.current;
+    const wasComplete = rowsRef.current
+      .slice(0, total)
+      .every((r) => Boolean(r.local) && Boolean(r.remote));
+    const shouldSyncPartner = shootModeRef.current === 'live' || wasComplete;
     resetCaptureProgress();
-    signalRef.current?.send({ type: 'duo-discard' });
+    if (shouldSyncPartner) {
+      const dc = dcRef.current;
+      if (dc && dc.readyState === 'open') {
+        try {
+          dc.send(JSON.stringify({ type: 'duo-retake' }));
+        } catch {
+          // ignore
+        }
+      }
+      signalRef.current?.send({ type: 'duo-retake' });
+    }
   }, [resetCaptureProgress]);
 
   const triggerShutter = useCallback(() => {
@@ -1151,6 +1193,8 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     partnerProgress,
     stickers,
     setStickers,
+    photoFrameId,
+    setPhotoFrameId,
     joinRoom,
     retryConnection,
     leaveRoom,
