@@ -227,15 +227,18 @@ export function Viewfinder({
         }`}
       >
         {/* Corner reticle marks */}
-        <span className="pointer-events-none absolute top-0 left-0 w-4 h-4 border-t border-l border-white/20" />
-        <span className="pointer-events-none absolute top-0 right-0 w-4 h-4 border-t border-r border-white/20" />
-        <span className="pointer-events-none absolute bottom-0 left-0 w-4 h-4 border-b border-l border-white/20" />
-        <span className="pointer-events-none absolute bottom-0 right-0 w-4 h-4 border-b border-r border-white/20" />
+        <span className="pointer-events-none absolute top-0 left-0 w-[10px] h-[10px] border-t border-l border-[rgba(242,241,237,0.22)]" />
+        <span className="pointer-events-none absolute top-0 right-0 w-[10px] h-[10px] border-t border-r border-[rgba(242,241,237,0.22)]" />
+        <span className="pointer-events-none absolute bottom-0 left-0 w-[10px] h-[10px] border-b border-l border-[rgba(242,241,237,0.22)]" />
+        <span className="pointer-events-none absolute bottom-0 right-0 w-[10px] h-[10px] border-b border-r border-[rgba(242,241,237,0.22)]" />
 
         {/* Subtle telemetry readouts inside viewfinder corners */}
         {showActiveCanvas && (
           <>
             <div className="pointer-events-none absolute top-2 left-3 flex items-center gap-2 text-[10px] font-mono tracking-[0.12em] uppercase text-[#7A7A82] z-10">
+              {sourceMode === 'camera' && countdown !== null && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00] led-pulse shrink-0" />
+              )}
               <span className={sourceMode === 'camera' ? 'text-[#FF4D00]' : 'text-[#F2F1ED]/70'}>
                 {sourceMode === 'camera' ? (facingMode === 'user' ? 'FRONT' : 'REAR') : 'RAW'}
               </span>
@@ -509,6 +512,7 @@ export function Viewfinder({
 
             <button
               type="button"
+              data-tour="shutter"
               onClick={onShutter}
               disabled={countdown !== null || burstIndex !== null}
               aria-label={frameId === '4-cut' ? 'Capture 4-shot strip' : 'Capture photo'}
@@ -518,7 +522,7 @@ export function Viewfinder({
                   : 'hover:scale-105 active:scale-95'
               }`}
             >
-              <span className="w-full h-full rounded-full bg-[#FF4D00] flex items-center justify-center">
+              <span className="hw-shutter-disc w-full h-full rounded-full bg-[#FF4D00] flex items-center justify-center">
                 {manualShotCount > 0 &&
                   retakeSlotIndex === null &&
                   frameId === '4-cut' && (
@@ -589,9 +593,12 @@ export function Viewfinder({
           </div>
         )}
 
-        {/* Camera Flash Overlay */}
+        {/* Mechanical Shutter Curtain Dip (110ms) + Warm-White Exposure Flash (180ms) */}
         {showFlash && (
-          <div className="pointer-events-none absolute inset-0 bg-white animate-flash z-40" />
+          <>
+            <div className="pointer-events-none absolute inset-0 bg-[#0B0B0C] animate-shutter-curtain z-40" />
+            <div className="pointer-events-none absolute inset-0 bg-[#FFF8F0] animate-exposure-flash z-40" />
+          </>
         )}
 
         {/* Non-intrusive top-center toast pill */}

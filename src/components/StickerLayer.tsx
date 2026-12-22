@@ -355,7 +355,7 @@ export function StickerTray({
       : BOOTH_STICKERS.filter((s) => s.category === category);
 
   return (
-    <div className="w-full max-w-2xl bg-[#141416] border border-white/[0.08] rounded-[4px] overflow-hidden">
+    <div className="w-full max-w-2xl bg-[#141416] border border-white/[0.08] rounded-[4px] overflow-hidden machined-surface animate-tray-enter">
       {/* Category Pills + Optional CLEAR */}
       <div className="px-3 py-1.5 border-b border-white/[0.08] flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
@@ -407,7 +407,7 @@ export function StickerTray({
               title={def.label}
               aria-label={`Add ${def.label} sticker`}
               onClick={() => {
-                soundEngine.playTick();
+                soundEngine.playStickerDrop();
                 onAddSticker(def.id, def.defaultScale);
               }}
               className="shrink-0 w-16 h-12 p-1.5 rounded-[4px] bg-[#0B0B0C] border border-white/[0.08] hover:border-[#FF4D00] transition-colors flex flex-col items-center justify-center gap-0.5 cursor-pointer"

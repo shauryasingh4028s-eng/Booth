@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./styles/motion.css";
 
 @theme {
   --color-booth-bg: #0b0b0c;
@@ -144,17 +145,8 @@ input[type="range"].booth-slider:active::-moz-range-thumb {
   animation: printSlide 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-@keyframes flashFade {
-  0% {
-    opacity: 0.95;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-
 .animate-flash {
-  animation: flashFade 380ms ease-out forwards;
+  animation: exposureFlashDecay 180ms var(--ease-hardware) forwards;
 }
 
 @keyframes countdownPop {
@@ -216,20 +208,6 @@ input[type="range"].booth-slider:active::-moz-range-thumb {
   display: none;
 }
 
-@keyframes printEject {
-  0% {
-    transform: translateY(100%) scale(0.96);
-    opacity: 0;
-  }
-  18% {
-    opacity: 1;
-  }
-  100% {
-    transform: translateY(0%) scale(1);
-    opacity: 1;
-  }
-}
-
 .animate-print-eject {
-  animation: printEject 650ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: hardwarePrintEject var(--dur-eject) var(--ease-hardware) forwards;
 }

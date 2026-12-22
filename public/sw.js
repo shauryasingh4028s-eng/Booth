@@ -1,4 +1,4 @@
-const CACHE_NAME = 'booth-v5';
+const CACHE_NAME = 'booth-v6';
 const PRECACHE_URLS = [
   '/',
   '/index.html',

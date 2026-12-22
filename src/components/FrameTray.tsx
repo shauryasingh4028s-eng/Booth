@@ -20,7 +20,7 @@ export function FrameTray({
   const isStrip = layoutId === '4-strip';
 
   return (
-    <div className="w-full max-w-2xl bg-[#141416] border border-white/[0.08] rounded-[4px] overflow-hidden">
+    <div className="w-full max-w-2xl bg-[#141416] border border-white/[0.08] rounded-[4px] overflow-hidden machined-surface animate-tray-enter">
       <div className="px-3 py-1.5 border-b border-white/[0.08] flex items-center justify-between gap-2">
         <span className="text-[9px] font-mono tracking-[0.14em] uppercase text-[#7A7A82]">
           {isStrip ? '4-STRIP FRAMES' : 'POLAROID FRAMES'}
@@ -41,12 +41,12 @@ export function FrameTray({
               key={frame.id}
               type="button"
               onClick={() => {
-                soundEngine.playTick();
+                soundEngine.playFrameSnap();
                 onSelectFrame(frame.id);
               }}
-              className={`shrink-0 flex flex-col items-center gap-1 p-1.5 rounded-[3px] border transition-colors cursor-pointer ${
+              className={`shrink-0 flex flex-col items-center gap-1 p-1.5 rounded-[3px] border transition-all cursor-pointer ${
                 active
-                  ? 'border-[#FF4D00] bg-[#FF4D00]/12'
+                  ? 'border-[#FF4D00] ring-[1.5px] ring-[#FF4D00]/75 bg-[#FF4D00]/12 -translate-y-[1px]'
                   : 'border-white/[0.08] bg-[#0B0B0C] hover:border-white/[0.24]'
               }`}
               title={frame.label}

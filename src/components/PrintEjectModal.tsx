@@ -1,6 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Calendar, Download, Frame, PenTool, RotateCcw, Sparkles, Trash2, Undo2 } from 'lucide-react';
-import { isTouchMobileDevice, type ExportArtifact } from '../engine/exportPipeline';
+import {
+  Calendar,
+  Check,
+  Download,
+  Film,
+  Frame,
+  PenTool,
+  RotateCcw,
+  Share2,
+  Sparkles,
+  Trash2,
+  Type,
+  Undo2,
+} from 'lucide-react';
+import { type ExportArtifact } from '../engine/exportPipeline';
+import { shareOrCopyBlob } from '../utils/share';
+import {
+  CaptionTray,
+  drawPrintCaptionToContext,
+  getCaptionPlacement,
+  type CaptionLayoutKind,
+  type CaptionTone,
+} from '../utils/caption';
 import { soundEngine } from '../audio/soundEngine';
 import type { DateStampMode } from '../frames/types';
 import type { PhotographicFrameLayoutId } from '../data/frames';
@@ -77,6 +98,13 @@ interface PrintEjectModalProps {
   onSelectPhotoFrame?: (frameId: string) => void;
   dateStampMode?: DateStampMode;
   onCycleDateStamp?: () => void;
+  captionLayout?: CaptionLayoutKind | null;
+  captionTone?: CaptionTone;
+  caption?: string;
+  onCaptionChange?: (next: string) => void;
+  canExportGif?: boolean;
+  onExportGif?: () => Promise<Blob | null>;
+  onToolInteract?: () => void;
   onDownload: (overrideArtifact?: ExportArtifact) => void;
   onRetake?: () => void;
   onClose: () => void;
@@ -102,6 +130,13 @@ export function PrintEjectModal({
   onSelectPhotoFrame,
   dateStampMode = 'off',
   onCycleDateStamp,
+  captionLayout = null,
+  captionTone = 'dark',
+  caption = '',
+  onCaptionChange,
+  canExportGif = false,
+  onExportGif,
+  onToolInteract,
   onDownload,
   onRetake,
   onClose,
@@ -121,10 +156,14 @@ export function PrintEjectModal({
 
   const [stickerMode, setStickerMode] = useState(false);
   const [frameMode, setFrameMode] = useState(false);
+  const [captionMode, setCaptionMode] = useState(false);
+  const [captionFocused, setCaptionFocused] = useState(false);
   const [stickers, setStickers] = useState<PlacedSticker[]>([]);
   const [selectedStickerUid, setSelectedStickerUid] = useState<string | null>(null);
+  const [shareStatus, setShareStatus] = useState<'idle' | 'copied' | 'saved'>('idle');
+  const [gifEncoding, setGifEncoding] = useState(false);
 
-  const tiltPaused = inkMode || stickerMode || frameMode;
+  const tiltPaused = inkMode || stickerMode || frameMode || captionFocused;
 
   // Reset editor state when modal opens/closes (but preserve state when switching frames in-place)
   useEffect(() => {
@@ -135,15 +174,23 @@ export function PrintEjectModal({
       drawingRef.current = null;
       setStickerMode(false);
       setFrameMode(false);
+      setCaptionMode(false);
+      setCaptionFocused(false);
       setStickers(initialStickers ?? []);
       setSelectedStickerUid(null);
+      setShareStatus('idle');
+      setGifEncoding(false);
     } else if (!isOpen) {
       setInkMode(false);
       setStrokes([]);
       drawingRef.current = null;
       setStickerMode(false);
       setFrameMode(false);
+      setCaptionMode(false);
+      setCaptionFocused(false);
       setSelectedStickerUid(null);
+      setShareStatus('idle');
+      setGifEncoding(false);
     }
     wasOpenRef.current = isOpen;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -254,8 +301,6 @@ export function PrintEjectModal({
 
   if (!artifact) return null;
 
-  const isMobile = isTouchMobileDevice();
-
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (tiltPaused) return;
     const rect = e.currentTarget.getBoundingClientRect();
@@ -352,14 +397,14 @@ export function PrintEjectModal({
     setStrokes((prev) => [...prev, stroke]);
   };
 
-  const handleDownloadClick = async () => {
+  const buildCompositedArtifact = async (): Promise<ExportArtifact> => {
     const stampText = getDateStampText(dateStampMode);
-    if (strokes.length === 0 && stickers.length === 0 && !stampText) {
-      onDownload();
-      return;
+    const trimmedCaption = captionLayout ? caption.trim().toUpperCase() : '';
+    if (strokes.length === 0 && stickers.length === 0 && !stampText && !trimmedCaption) {
+      return artifact;
     }
 
-    // Composite normalized DRAW strokes, vector STICKERS & DATE stamp at full resolution
+    // Composite CAPTION underneath DRAW strokes & vector STICKERS, then DATE stamp
     const img = new Image();
     img.src = artifact.objectUrl;
     await new Promise<void>((resolve, reject) => {
@@ -371,11 +416,19 @@ export function PrintEjectModal({
     out.width = artifact.width;
     out.height = artifact.height;
     const ctx = out.getContext('2d');
-    if (!ctx) {
-      onDownload();
-      return;
-    }
+    if (!ctx) return artifact;
+
     ctx.drawImage(img, 0, 0, out.width, out.height);
+    if (trimmedCaption && captionLayout) {
+      drawPrintCaptionToContext(
+        ctx,
+        trimmedCaption,
+        out.width,
+        out.height,
+        captionLayout,
+        captionTone
+      );
+    }
     if (strokes.length > 0) {
       drawStrokesToContext(ctx, strokes, out.width, out.height);
     }
@@ -386,7 +439,9 @@ export function PrintEjectModal({
       ctx.save();
       const fontSize = Math.max(12, Math.round(out.width * 0.026));
       const padX = Math.round(out.width * 0.038);
-      const padY = Math.round(out.height * 0.038);
+      const padY = Math.round(
+        out.height * (trimmedCaption && captionLayout === '4-cut' ? 0.016 : 0.038)
+      );
       ctx.font = `600 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
       ctx.textAlign = 'right';
       ctx.textBaseline = 'bottom';
@@ -400,17 +455,48 @@ export function PrintEjectModal({
     const blob = await new Promise<Blob | null>((resolve) =>
       out.toBlob((b) => resolve(b), 'image/png')
     );
-    if (!blob) {
-      onDownload();
-      return;
-    }
+    if (!blob) return artifact;
 
-    const composited: ExportArtifact = {
+    return {
       ...artifact,
       blob,
       objectUrl: artifact.objectUrl,
     };
+  };
+
+  const handleDownloadClick = async () => {
+    const composited = await buildCompositedArtifact();
     onDownload(composited);
+  };
+
+  const handleShareClick = async () => {
+    soundEngine.playTick();
+    const composited = await buildCompositedArtifact();
+    const res = await shareOrCopyBlob(
+      composited.blob,
+      composited.filename || 'booth-print.png',
+      'image/png'
+    );
+    if (res === 'copied' || res === 'saved') {
+      setShareStatus(res);
+      setTimeout(() => setShareStatus('idle'), 1800);
+    }
+  };
+
+  const handleGifClick = async () => {
+    if (!onExportGif || gifEncoding) return;
+    soundEngine.playTick();
+    setGifEncoding(true);
+    try {
+      const gifBlob = await onExportGif();
+      if (gifBlob) {
+        await shareOrCopyBlob(gifBlob, 'booth-loop.gif', 'image/gif');
+      }
+    } catch (err) {
+      console.error('GIF export failed:', err);
+    } finally {
+      setGifEncoding(false);
+    }
   };
 
   return (
@@ -467,6 +553,25 @@ export function PrintEjectModal({
               className="block max-h-[62dvh] max-w-[86vw] sm:max-w-[70vw] w-auto h-auto object-contain"
             />
 
+            {/* Live CAPTION preview overlay (underneath DRAW strokes & STICKERS) */}
+            {captionLayout && caption.trim().length > 0 && (
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute left-1/2 -translate-x-1/2 translate-y-1/2 w-[86%] text-center font-mono font-medium uppercase tracking-wider truncate ${
+                  captionTone === 'dark' ? 'text-[#1A1A1C]' : 'text-[#F2F1ED]'
+                } ${
+                  captionLayout === '4-cut'
+                    ? 'text-[clamp(9px,1.5vw,13px)]'
+                    : 'text-[clamp(10px,2vw,15px)]'
+                }`}
+                style={{
+                  bottom: `${getCaptionPlacement(captionLayout).bottomPct}%`,
+                }}
+              >
+                {caption.trim()}
+              </div>
+            )}
+
             {/* Resolution-independent freehand INK canvas overlay */}
             <canvas
               ref={inkCanvasRef}
@@ -493,8 +598,12 @@ export function PrintEjectModal({
             {dateStampMode !== 'off' && dateStampMode !== 'meta' && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute bottom-[3.6%] right-[3.8%] font-mono font-semibold text-[#FF6B1A] text-[clamp(10px,2.2vw,16px)] tracking-[0.06em]"
-                style={{ textShadow: '0 0 8px rgba(255,90,0,0.65)' }}
+                className="pointer-events-none absolute right-[3.8%] font-mono font-semibold text-[#FF6B1A] text-[clamp(10px,2.2vw,16px)] tracking-[0.06em]"
+                style={{
+                  bottom:
+                    captionLayout === '4-cut' && caption.trim().length > 0 ? '1.6%' : '3.6%',
+                  textShadow: '0 0 8px rgba(255,90,0,0.65)',
+                }}
               >
                 {getDateStampText(dateStampMode)}
               </div>
@@ -521,6 +630,15 @@ export function PrintEjectModal({
         className="w-full flex flex-col items-center gap-3 shrink-0"
         onClick={(e) => e.stopPropagation()}
       >
+        {captionMode && captionLayout && onCaptionChange && (
+          <CaptionTray
+            value={caption}
+            onChange={onCaptionChange}
+            onDone={() => setCaptionMode(false)}
+            onFocusChange={setCaptionFocused}
+          />
+        )}
+
         {frameMode && photoFrameLayout && onSelectPhotoFrame && (
           <FrameTray
             layoutId={photoFrameLayout}
@@ -542,7 +660,7 @@ export function PrintEjectModal({
         )}
 
         {inkMode && (
-          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-[#141416] border border-white/[0.12]">
+          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-[#141416] border border-white/[0.12] machined-surface animate-tray-enter">
             <div className="flex items-center gap-2">
               {INK_SWATCHES.map((swatch) => {
                 const active = inkColor === swatch.color;
@@ -607,7 +725,12 @@ export function PrintEjectModal({
           </div>
         )}
 
-        <div className="flex items-center gap-2 flex-wrap justify-center">
+        <div
+          data-tour="print-tools"
+          onClick={() => onToolInteract?.()}
+          className="flex items-center gap-2 flex-wrap justify-center"
+        >
+          {/* Edit Group: FRAMES, STICKERS, DRAW, DATE, CAPTION */}
           {photoFrameLayout && onSelectPhotoFrame && (
             <button
               type="button"
@@ -615,6 +738,7 @@ export function PrintEjectModal({
                 soundEngine.playTick();
                 setInkMode(false);
                 setStickerMode(false);
+                setCaptionMode(false);
                 setSelectedStickerUid(null);
                 setFrameMode((prev) => !prev);
               }}
@@ -641,31 +765,9 @@ export function PrintEjectModal({
             type="button"
             onClick={() => {
               soundEngine.playTick();
-              setFrameMode(false);
-              setStickerMode(false);
-              setSelectedStickerUid(null);
-              setInkMode((prev) => !prev);
-            }}
-            className={`h-9 px-3.5 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.14em] uppercase transition-colors cursor-pointer ${
-              inkMode
-                ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
-                : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED] hover:border-white/[0.28]'
-            }`}
-          >
-            <PenTool
-              size={12}
-              strokeWidth={1.5}
-              className={inkMode ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
-            />
-            <span>DRAW</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.playTick();
               setInkMode(false);
               setFrameMode(false);
+              setCaptionMode(false);
               setStickerMode((prev) => {
                 if (prev) setSelectedStickerUid(null);
                 return !prev;
@@ -683,6 +785,30 @@ export function PrintEjectModal({
               className={stickerMode ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
             />
             <span>STICKERS</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playTick();
+              setFrameMode(false);
+              setStickerMode(false);
+              setCaptionMode(false);
+              setSelectedStickerUid(null);
+              setInkMode((prev) => !prev);
+            }}
+            className={`h-9 px-3.5 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.14em] uppercase transition-colors cursor-pointer ${
+              inkMode
+                ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED] hover:border-white/[0.28]'
+            }`}
+          >
+            <PenTool
+              size={12}
+              strokeWidth={1.5}
+              className={inkMode ? 'text-[#FF4D00]' : 'text-[#7A7A82]'}
+            />
+            <span>DRAW</span>
           </button>
 
           {onCycleDateStamp && (
@@ -707,13 +833,99 @@ export function PrintEjectModal({
             </button>
           )}
 
+          {captionLayout && onCaptionChange && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playTick();
+                setFrameMode(false);
+                setStickerMode(false);
+                setInkMode(false);
+                setSelectedStickerUid(null);
+                setCaptionMode((prev) => !prev);
+              }}
+              className={`h-9 px-3.5 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.14em] uppercase transition-colors cursor-pointer ${
+                captionMode || caption.trim().length > 0
+                  ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                  : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED] hover:border-white/[0.28]'
+              }`}
+            >
+              <Type
+                size={11}
+                strokeWidth={1.5}
+                className={
+                  captionMode || caption.trim().length > 0 ? 'text-[#FF4D00]' : 'text-[#7A7A82]'
+                }
+              />
+              <span>CAPTION</span>
+            </button>
+          )}
+
+          {/* Hairline divider between Edit Group and Action Group */}
+          <span
+            className="hidden sm:inline-block w-px h-5 bg-white/[0.12] mx-0.5"
+            aria-hidden="true"
+          />
+
+          {/* Action Group: GIF, SHARE, SAVE, RETAKE, DONE */}
+          {canExportGif && onExportGif && (
+            <button
+              type="button"
+              onClick={handleGifClick}
+              disabled={gifEncoding}
+              className={`h-9 px-3.5 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.14em] uppercase transition-colors cursor-pointer ${
+                gifEncoding
+                  ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#FF4D00] cursor-wait'
+                  : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED] hover:border-[#FF4D00] hover:text-[#FF4D00]'
+              }`}
+            >
+              <Film size={12} strokeWidth={1.5} />
+              <span>{gifEncoding ? 'ENCODING...' : 'GIF'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleShareClick}
+            className={`h-9 px-3.5 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.14em] uppercase transition-colors cursor-pointer ${
+              shareStatus !== 'idle'
+                ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#FF4D00]'
+                : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED] hover:border-white/[0.28]'
+            }`}
+          >
+            {shareStatus !== 'idle' ? (
+              <Check size={12} strokeWidth={1.5} />
+            ) : (
+              <Share2 size={12} strokeWidth={1.5} />
+            )}
+            <span>
+              {shareStatus === 'copied'
+                ? 'COPIED'
+                : shareStatus === 'saved'
+                  ? 'SAVED'
+                  : 'SHARE'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadClick}
+            className="h-9 px-4 flex items-center gap-1.5 rounded-[4px] bg-[#FF4D00] text-[#0B0B0C] text-[10px] font-mono font-semibold tracking-[0.14em] uppercase hover:bg-[#F2F1ED] transition-colors cursor-pointer"
+          >
+            <Download size={12} strokeWidth={1.5} />
+            <span>SAVE</span>
+          </button>
+
           {onRetake && (
             <button
               type="button"
               onClick={() => {
+                soundEngine.playRetake();
                 setInkMode(false);
                 setStickerMode(false);
                 setFrameMode(false);
+                setCaptionMode(false);
+                setCaptionFocused(false);
                 setStrokes([]);
                 setStickers([]);
                 setSelectedStickerUid(null);
@@ -726,15 +938,6 @@ export function PrintEjectModal({
               <span>RETAKE</span>
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={handleDownloadClick}
-            className="h-9 px-4 flex items-center gap-1.5 rounded-[4px] bg-[#FF4D00] text-[#0B0B0C] text-[10px] font-mono font-semibold tracking-[0.14em] uppercase hover:bg-[#F2F1ED] transition-colors cursor-pointer"
-          >
-            <Download size={12} strokeWidth={1.75} />
-            <span>{isMobile ? 'SAVE / SHARE' : 'DOWNLOAD'}</span>
-          </button>
 
           <button
             type="button"

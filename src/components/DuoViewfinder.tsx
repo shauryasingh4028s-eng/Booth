@@ -14,7 +14,9 @@ import {
   Sticker,
   Calendar,
   Frame,
+  Type,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { generateRoomCode, normalizeRoomCode } from '../lib/duoSignaling';
 import type { UseDuoSessionReturn } from '../lib/useDuoSession';
 import { renderDuoStripToCanvas, type DuoLayoutId } from '../frames/duoComposer';
@@ -25,6 +27,7 @@ import { renderFilteredFrame } from '../engine/exportPipeline';
 import { soundEngine } from '../audio/soundEngine';
 import { StickerLayer, StickerTray, type PlacedSticker } from './StickerLayer';
 import { FrameTray } from './FrameTray';
+import { CaptionTray, getCaptionPlacement } from '../utils/caption';
 
 interface DuoViewfinderProps {
   session: UseDuoSessionReturn;
@@ -53,6 +56,7 @@ export function DuoViewfinder({
   const [showReview, setShowReview] = useState(false);
   const [stickerMode, setStickerMode] = useState(false);
   const [frameMode, setFrameMode] = useState(false);
+  const [captionMode, setCaptionMode] = useState(false);
   const [selectedStickerUid, setSelectedStickerUid] = useState<string | null>(null);
 
   const localVideoElRef = useRef<HTMLVideoElement | null>(null);
@@ -78,6 +82,7 @@ export function DuoViewfinder({
       setShowReview(false);
       setStickerMode(false);
       setFrameMode(false);
+      setCaptionMode(false);
       setSelectedStickerUid(null);
     }
   }, [session.phase, session.isComplete]);
@@ -338,13 +343,35 @@ export function DuoViewfinder({
           )}
 
           {session.phase === 'waiting' && session.roomCode ? (
-            <div className="space-y-4">
+            <div className="space-y-3.5">
               <div className="p-3 rounded-[3px] bg-[#0B0B0C] border border-white/[0.08] flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00] led-pulse" />
                   <span className="text-[10px] tracking-[0.12em] text-[#F2F1ED] uppercase">
                     WAITING FOR PARTNER · {session.roomCode}
                   </span>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-[4px] bg-[#0B0B0C] border border-white/[0.08] flex items-center gap-3.5">
+                <div className="shrink-0 p-1.5 rounded-[3px] bg-[#0B0B0C] border border-white/[0.08]">
+                  <QRCodeSVG
+                    value={buildInviteUrl(session.roomCode)}
+                    size={96}
+                    bgColor="#0B0B0C"
+                    fgColor="#F2F1ED"
+                    level="M"
+                  />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <p className="text-[10px] font-semibold tracking-[0.14em] text-[#F2F1ED] uppercase">
+                    SCAN WITH PHONE
+                  </p>
+                  <p className="text-[10px] leading-relaxed text-[#7A7A82]">
+                    Open camera on another device to join room{' '}
+                    <span className="text-[#FF4D00] font-semibold">{session.roomCode}</span>{' '}
+                    instantly.
+                  </p>
                 </div>
               </div>
 
@@ -570,6 +597,20 @@ export function DuoViewfinder({
                     ref={reviewCanvasRef}
                     className="max-h-full max-w-full w-auto h-auto object-contain rounded-[2px] shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
                   />
+                  {duoLayout === 'split-4-cut' &&
+                    session.shotCount === 4 &&
+                    session.photoFrameId === 'classic' &&
+                    session.caption.trim().length > 0 && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-1/2 -translate-x-1/2 translate-y-1/2 w-[86%] text-center font-mono font-medium uppercase tracking-wider text-[#F2F1ED] text-[clamp(9px,1.5vw,13px)] truncate"
+                        style={{
+                          bottom: `${getCaptionPlacement('duo-4-cut').bottomPct}%`,
+                        }}
+                      >
+                        {session.caption.trim()}
+                      </div>
+                    )}
                   <StickerLayer
                     stickers={session.stickers}
                     selectedUid={selectedStickerUid}
@@ -580,6 +621,17 @@ export function DuoViewfinder({
                   />
                 </div>
               </div>
+
+              {captionMode &&
+                duoLayout === 'split-4-cut' &&
+                session.shotCount === 4 &&
+                session.photoFrameId === 'classic' && (
+                  <CaptionTray
+                    value={session.caption}
+                    onChange={session.setCaption}
+                    onDone={() => setCaptionMode(false)}
+                  />
+                )}
 
               {stickerMode && (
                 <StickerTray
@@ -608,6 +660,7 @@ export function DuoViewfinder({
                     onClick={() => {
                       soundEngine.playTick();
                       setStickerMode(false);
+                      setCaptionMode(false);
                       setSelectedStickerUid(null);
                       setFrameMode((prev) => !prev);
                     }}
@@ -635,6 +688,7 @@ export function DuoViewfinder({
                   onClick={() => {
                     soundEngine.playTick();
                     setFrameMode(false);
+                    setCaptionMode(false);
                     setStickerMode((prev) => {
                       if (prev) setSelectedStickerUid(null);
                       return !prev;
@@ -681,6 +735,37 @@ export function DuoViewfinder({
                   </span>
                 </button>
 
+                {duoLayout === 'split-4-cut' &&
+                  session.shotCount === 4 &&
+                  session.photoFrameId === 'classic' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playTick();
+                        setFrameMode(false);
+                        setStickerMode(false);
+                        setSelectedStickerUid(null);
+                        setCaptionMode((prev) => !prev);
+                      }}
+                      className={`h-7 px-2.5 flex items-center gap-1 rounded-[3px] border text-[9px] font-mono tracking-[0.1em] uppercase transition-colors cursor-pointer ${
+                        captionMode || session.caption.trim().length > 0
+                          ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                          : 'border-white/[0.14] bg-[#141416]/90 text-[#F2F1ED] hover:border-[#FF4D00]'
+                      }`}
+                    >
+                      <Type
+                        size={11}
+                        strokeWidth={1.5}
+                        className={
+                          captionMode || session.caption.trim().length > 0
+                            ? 'text-[#FF4D00]'
+                            : 'text-[#7A7A82]'
+                        }
+                      />
+                      <span>CAPTION</span>
+                    </button>
+                  )}
+
                 {Array.from({ length: session.shotCount }).map((_, r) => (
                   <button
                     key={r}
@@ -699,9 +784,11 @@ export function DuoViewfinder({
                 <button
                   type="button"
                   onClick={() => {
+                    soundEngine.playRetake();
                     setShowReview(false);
                     setStickerMode(false);
                     setFrameMode(false);
+                    setCaptionMode(false);
                     session.discardSession();
                   }}
                   className="h-7 px-2.5 flex items-center gap-1 rounded-[3px] border border-white/[0.16] bg-[#141416]/90 text-[9px] font-mono tracking-[0.1em] uppercase text-[#F2F1ED] hover:text-[#FF4D00] hover:border-[#FF4D00] transition-colors cursor-pointer"
@@ -715,6 +802,12 @@ export function DuoViewfinder({
             <div className="relative flex-1 min-h-0 w-full flex items-center justify-center">
               {/* 2-Column Side-by-Side Split with 2px #0B0B0C Center Seam */}
               <div className="relative w-full max-w-[920px] h-full max-h-[520px] grid grid-cols-2 bg-[#0B0B0C] gap-[2px] rounded-[2px] overflow-hidden border border-white/[0.08]">
+                {/* Precision Optical Corner Ticks + Live DUO Status LED */}
+                <span className="pointer-events-none absolute top-0 left-0 w-[10px] h-[10px] border-t border-l border-[rgba(242,241,237,0.22)] z-20" />
+                <span className="pointer-events-none absolute top-0 right-0 w-[10px] h-[10px] border-t border-r border-[rgba(242,241,237,0.22)] z-20" />
+                <span className="pointer-events-none absolute bottom-0 left-0 w-[10px] h-[10px] border-b border-l border-[rgba(242,241,237,0.22)] z-20" />
+                <span className="pointer-events-none absolute bottom-0 right-0 w-[10px] h-[10px] border-b border-r border-[rgba(242,241,237,0.22)] z-20" />
+                <span className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#FF4D00] led-pulse z-20" />
                 {/* Left: Local Camera (mirrored) */}
                 <div className="relative w-full h-full bg-[#141416] overflow-hidden">
                   <canvas
@@ -773,9 +866,12 @@ export function DuoViewfinder({
                   </div>
                 )}
 
-                {/* Flash */}
+                {/* Mechanical Shutter Curtain + Exposure Flash */}
                 {session.showFlash && (
-                  <div className="pointer-events-none absolute inset-0 bg-white animate-flash z-40" />
+                  <>
+                    <div className="pointer-events-none absolute inset-0 bg-[#0B0B0C] animate-shutter-curtain z-40" />
+                    <div className="pointer-events-none absolute inset-0 bg-[#FFF8F0] animate-exposure-flash z-40" />
+                  </>
                 )}
               </div>
 
@@ -813,7 +909,7 @@ export function DuoViewfinder({
                       : 'hover:scale-105 active:scale-95'
                   }`}
                 >
-                  <span className="w-full h-full rounded-full bg-[#FF4D00] flex items-center justify-center">
+                  <span className="hw-shutter-disc w-full h-full rounded-full bg-[#FF4D00] flex items-center justify-center">
                     <span className="text-[11px] font-mono font-semibold text-[#0B0B0C] tabular-nums">
                       {session.capturedCount}/{session.shotCount}
                     </span>

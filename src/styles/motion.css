@@ -1,0 +1,116 @@
+/* Critically Damped Hardware Motion & Surface Tokens */
+:root {
+  --ease-hardware: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-tap: 110ms;
+  --dur-panel: 240ms;
+  --dur-eject: 520ms;
+}
+
+/* Tactile press compression on hardware buttons */
+button:not(:disabled) {
+  transition:
+    transform var(--dur-tap) var(--ease-hardware),
+    background-color var(--dur-tap) var(--ease-hardware),
+    border-color var(--dur-tap) var(--ease-hardware),
+    color var(--dur-tap) var(--ease-hardware),
+    opacity var(--dur-tap) var(--ease-hardware);
+}
+
+button:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+/* Physical metal shutter inner-ring compression */
+.hw-shutter-disc {
+  transition: transform var(--dur-tap) var(--ease-hardware);
+}
+
+button:not(:disabled):active .hw-shutter-disc {
+  transform: scale(0.91);
+}
+
+/* Mechanical SLR shutter curtain dip (110ms) + warm-white exposure flash (180ms) */
+@keyframes shutterCurtainDip {
+  0% {
+    opacity: 0;
+  }
+  35% {
+    opacity: 0.58;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes exposureFlashDecay {
+  0% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-shutter-curtain {
+  animation: shutterCurtainDip 110ms var(--ease-hardware) forwards;
+}
+
+.animate-exposure-flash {
+  animation: exposureFlashDecay 180ms var(--ease-hardware) forwards;
+}
+
+/* Choreographed tray entrance (FRAMES / STICKERS / DRAW) */
+@keyframes trayEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-tray-enter {
+  animation: trayEnter var(--dur-panel) var(--ease-hardware) forwards;
+}
+
+/* Weighted vertical print ejection (520ms) */
+@keyframes hardwarePrintEject {
+  0% {
+    transform: translateY(44px) scale(0.985);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-hardware-eject {
+  animation: hardwarePrintEject var(--dur-eject) var(--ease-hardware) forwards;
+}
+
+/* Anodized matte aluminum micro-noise surface overlay (2.5% opacity) */
+.darkroom-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
+
+/* Machined top-edge hairline highlight on Darkroom Slate surfaces */
+.machined-surface {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

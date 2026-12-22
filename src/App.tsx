@@ -5,7 +5,13 @@ import { Viewfinder } from './components/Viewfinder';
 import { ControlDeck, type ControlTabId } from './components/ControlDeck';
 import { DuoViewfinder } from './components/DuoViewfinder';
 import { PrintEjectModal } from './components/PrintEjectModal';
-import { OnboardingTutorial, TUTORIAL_STORAGE_KEY } from './components/OnboardingTutorial';
+import {
+  InteractiveTutorial,
+  TUTORIAL_STORAGE_KEY,
+  type TutorialPersistedState,
+  type TutorialStepIndex,
+} from './components/InteractiveTutorial';
+import { generateBoothGifLoop } from './utils/gifExport';
 import { FILTERS, FILTERS_BY_ID, getFiltersByCategory } from './filters/registry';
 import type { FilterDefinition, UserControls } from './filters/types';
 import { FRAMES_BY_ID } from './frames/registry';
@@ -37,11 +43,19 @@ export function App() {
   const [sourceMode, setSourceMode] = useState<SourceMode>('upload');
   const [frameId, setFrameId] = useState<BoothFrameId>('full');
   const [soloPhotoFrameId, setSoloPhotoFrameId] = useState<string>('classic');
+  const [soloCaption, setSoloCaption] = useState<string>('');
   const processedPrintCanvasesRef = useRef<HTMLCanvasElement[]>([]);
   const [activeTab, setActiveTab] = useState<ControlTabId>('night');
   const [activeFilterId, setActiveFilterId] = useState<string>(FILTERS[0].id);
   const [controls, setControls] = useState<UserControls>({ ...FILTERS[0].defaults });
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.localStorage.getItem('booth_sfx_muted') !== 'true';
+    } catch {
+      return true;
+    }
+  });
 
   const {
     favoriteIds,
@@ -77,18 +91,89 @@ export function App() {
   // Print Ejection & 3D Tilt Inspection artifact
   const [ejectArtifact, setEjectArtifact] = useState<ExportArtifact | null>(null);
 
-  // First-time onboarding tutorial (auto-opens on first visit unless ?duo=XXXX invite)
+  // Two-act interactive viewfinder briefing (auto-opens on first visit unless ?duo= invite)
+  const isDuoInviteUrl = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return (params.get('duo') ?? '').trim().length > 0;
+  }, []);
+
+  const [tutorialState, setTutorialState] = useState<TutorialPersistedState>(() => {
+    if (typeof window === 'undefined') return 'done';
+    try {
+      const saved = window.localStorage.getItem(TUTORIAL_STORAGE_KEY);
+      if (saved === 'act2_pending' || saved === 'done' || saved === 'act1') {
+        return saved;
+      }
+      return 'act1';
+    } catch {
+      return 'act1';
+    }
+  });
+
   const [tutorialOpen, setTutorialOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
-    const duoCode = normalizeRoomCode(params.get('duo') || '');
-    if (duoCode.length === 4) return false;
+    if ((params.get('duo') ?? '').trim().length > 0) return false;
     try {
-      return window.localStorage.getItem(TUTORIAL_STORAGE_KEY) !== 'true';
+      const saved = window.localStorage.getItem(TUTORIAL_STORAGE_KEY);
+      return saved !== 'done' && saved !== 'act2_pending';
     } catch {
       return false;
     }
   });
+  const [tutorialStep, setTutorialStep] = useState<TutorialStepIndex>(0);
+  const [tutorialValidated, setTutorialValidated] = useState(false);
+  const tutorialTimerRef = useRef<number | null>(null);
+
+  const persistTutorialState = useCallback((next: TutorialPersistedState) => {
+    setTutorialState(next);
+    try {
+      window.localStorage.setItem(TUTORIAL_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleSkipTutorial = useCallback(() => {
+    if (tutorialTimerRef.current) {
+      window.clearTimeout(tutorialTimerRef.current);
+      tutorialTimerRef.current = null;
+    }
+    setTutorialValidated(false);
+    setTutorialOpen(false);
+    persistTutorialState('done');
+  }, [persistTutorialState]);
+
+  const handleCompleteAct1ForPrint = useCallback(() => {
+    if (!tutorialOpen || tutorialState !== 'act1') return;
+    if (tutorialTimerRef.current) {
+      window.clearTimeout(tutorialTimerRef.current);
+      tutorialTimerRef.current = null;
+    }
+    setTutorialValidated(false);
+    setTutorialOpen(false);
+    persistTutorialState('act2_pending');
+  }, [tutorialOpen, tutorialState, persistTutorialState]);
+
+  // Act 2: Trigger Step 04 automatically 450ms after PrintEjectModal opens when act2_pending
+  useEffect(() => {
+    if (isDuoInviteUrl) return;
+    if (ejectArtifact !== null && tutorialState === 'act2_pending') {
+      const id = window.setTimeout(() => {
+        setTutorialStep(3);
+        setTutorialOpen(true);
+      }, 450);
+      return () => window.clearTimeout(id);
+    }
+  }, [ejectArtifact, tutorialState, isDuoInviteUrl]);
+
+  // If PrintEjectModal opens during Act 1 (e.g. upload mode SAVE), transition to Act 2
+  useEffect(() => {
+    if (tutorialOpen && tutorialState === 'act1' && ejectArtifact !== null) {
+      handleCompleteAct1ForPrint();
+    }
+  }, [tutorialOpen, tutorialState, ejectArtifact, handleCompleteAct1ForPrint]);
 
   // DUO Couple Photo Booth (WebRTC + Supabase Realtime)
   const [duoLayout, setDuoLayout] = useState<DuoLayoutId>('split-4-cut');
@@ -193,9 +278,14 @@ export function App() {
     };
   }, []);
 
-  // Sync audio mute state
+  // Sync audio mute state & persist in localStorage
   useEffect(() => {
     soundEngine.setEnabled(soundEnabled);
+    try {
+      window.localStorage.setItem('booth_sfx_muted', soundEnabled ? 'false' : 'true');
+    } catch {
+      // ignore storage errors
+    }
   }, [soundEnabled]);
 
   // Select a filter, apply its calibrated defaults, and record in RECENT
@@ -237,12 +327,19 @@ export function App() {
     setRecentSnapshotIds([]);
   }, [clearRecent]);
 
-  const handleFrameChange = useCallback((nextFrame: BoothFrameId) => {
-    soundEngine.playTick();
-    setManualBurstShots([]);
-    setSoloPhotoFrameId('classic');
-    setFrameId(nextFrame);
-  }, []);
+  const handleFrameChange = useCallback(
+    (nextFrame: BoothFrameId) => {
+      soundEngine.playTick();
+      setManualBurstShots([]);
+      setSoloPhotoFrameId('classic');
+      setSoloCaption('');
+      setFrameId(nextFrame);
+      if (tutorialOpen && tutorialStep === 1) {
+        setTutorialStep(2);
+      }
+    },
+    [tutorialOpen, tutorialStep]
+  );
 
   const handleControlChange = useCallback((key: keyof UserControls, value: number) => {
     setControls((prev) => ({ ...prev, [key]: value }));
@@ -781,6 +878,9 @@ export function App() {
   // Shutter handler (instant OFF capture, manual-advance strips, 3S/5S countdown bursts, and single-slot retake)
   const handleShutter = useCallback(async () => {
     if (!cameraReady || countdown !== null || burstIndex !== null) return;
+    if (tutorialOpen && tutorialStep === 2) {
+      handleCompleteAct1ForPrint();
+    }
 
     const runCountdown = async (secs: number) => {
       for (let s = secs; s >= 1; s--) {
@@ -967,6 +1067,7 @@ export function App() {
   const handleCloseEject = useCallback(() => {
     processedPrintCanvasesRef.current = [];
     setSoloPhotoFrameId('classic');
+    setSoloCaption('');
     setEjectArtifact((prev) => {
       if (prev) URL.revokeObjectURL(prev.objectUrl);
       return null;
@@ -1053,10 +1154,11 @@ export function App() {
       return;
     }
 
-    soundEngine.playTick();
+    soundEngine.playRetake();
     setManualBurstShots([]);
     setRetakeSlotIndex(null);
     setSoloPhotoFrameId('classic');
+    setSoloCaption('');
     processedPrintCanvasesRef.current = [];
     if (sourceMode === 'upload') {
       setSources([]);
@@ -1095,7 +1197,7 @@ export function App() {
         : sources.length > 0;
 
   return (
-    <div className="h-[100dvh] w-full bg-[#0B0B0C] text-[#F2F1ED] flex flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+    <div className="h-[100dvh] w-full bg-[#0B0B0C] darkroom-grain text-[#F2F1ED] flex flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <TopBar
         sourceMode={sourceMode}
         onSourceModeChange={(m) => {
@@ -1103,6 +1205,9 @@ export function App() {
           if (m === 'upload') {
             setRetakeSlotIndex(null);
             setManualBurstShots([]);
+          }
+          if (m === 'duo' && tutorialOpen && tutorialStep === 1) {
+            setTutorialStep(2);
           }
           setSourceMode(m);
         }}
@@ -1118,6 +1223,13 @@ export function App() {
         onDiscard={handleDiscardCamera}
         onOpenTutorial={() => {
           soundEngine.playTick();
+          if (tutorialTimerRef.current) {
+            window.clearTimeout(tutorialTimerRef.current);
+            tutorialTimerRef.current = null;
+          }
+          setTutorialValidated(false);
+          persistTutorialState('act1');
+          setTutorialStep(0);
           setTutorialOpen(true);
         }}
       />
@@ -1193,7 +1305,17 @@ export function App() {
         onTabChange={handleTabChange}
         visibleFilters={visibleFilters}
         activeFilter={activeFilter}
-        onSelectFilter={(f) => handleSelectFilter(f, true, true)}
+        onSelectFilter={(f) => {
+          handleSelectFilter(f, true, true);
+          if (tutorialOpen && tutorialStep === 0 && !tutorialValidated) {
+            setTutorialValidated(true);
+            tutorialTimerRef.current = window.setTimeout(() => {
+              setTutorialValidated(false);
+              setTutorialStep(1);
+              tutorialTimerRef.current = null;
+            }, 350);
+          }
+        }}
         controls={controls}
         onControlChange={handleControlChange}
         onResetControls={handleResetControls}
@@ -1227,13 +1349,67 @@ export function App() {
         onSelectPhotoFrame={handleSelectPhotoFrameInModal}
         dateStampMode={frameOptions.dateStampMode}
         onCycleDateStamp={handleCycleDateStamp}
+        captionLayout={
+          sourceMode === 'duo'
+            ? duoLayout === 'split-4-cut' &&
+              duoSession.shotCount === 4 &&
+              duoSession.photoFrameId === 'classic'
+              ? 'duo-4-cut'
+              : null
+            : (frameId === 'polaroid' || frameId === '4-cut') &&
+                soloPhotoFrameId === 'classic'
+              ? frameId
+              : null
+        }
+        captionTone={
+          sourceMode === 'duo'
+            ? 'light'
+            : frameId === '4-cut' && frameOptions.fourCutColor === 'black'
+              ? 'light'
+              : 'dark'
+        }
+        caption={sourceMode === 'duo' ? duoSession.caption : soloCaption}
+        onCaptionChange={sourceMode === 'duo' ? duoSession.setCaption : setSoloCaption}
+        canExportGif={
+          sourceMode === 'duo'
+            ? duoSession.shotCount === 4 && duoSession.rows.length >= 4
+            : frameId === '4-cut' && processedPrintCanvasesRef.current.length === 4
+        }
+        onExportGif={() =>
+          sourceMode === 'duo'
+            ? generateBoothGifLoop({
+                mode: 'duo',
+                rows: duoSession.rows,
+                filter: activeFilter,
+                controls,
+                frameOptions,
+              })
+            : generateBoothGifLoop({
+                mode: 'solo',
+                canvases: processedPrintCanvasesRef.current,
+              })
+        }
         onDownload={handleDownloadArtifact}
         onRetake={handleDiscardCamera}
+        onToolInteract={() => {
+          if (tutorialOpen && tutorialStep === 3) {
+            handleSkipTutorial();
+          }
+        }}
         onClose={handleCloseEject}
       />
-      <OnboardingTutorial
+      <InteractiveTutorial
         open={tutorialOpen}
-        onClose={() => setTutorialOpen(false)}
+        step={tutorialStep}
+        validated={tutorialValidated}
+        onNext={() => {
+          if (tutorialStep === 2) {
+            handleCompleteAct1ForPrint();
+            return;
+          }
+          setTutorialStep((prev) => (prev < 3 ? ((prev + 1) as TutorialStepIndex) : prev));
+        }}
+        onSkip={handleSkipTutorial}
       />
       <Analytics />
     </div>

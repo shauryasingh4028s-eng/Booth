@@ -166,18 +166,21 @@ export function TopBar({
   onOpenTutorial,
 }: TopBarProps) {
   return (
-    <div className="shrink-0 w-full bg-[#141416] border-b border-white/[0.08] select-none z-20">
+    <div className="shrink-0 w-full bg-[#141416] border-b border-white/[0.08] select-none z-20 machined-surface">
       <header className="h-12 w-full px-3 sm:px-4 flex items-center justify-between gap-2">
-        {/* Left: Wordmark + LED */}
+        {/* Left: Wordmark + Static Hardware Indicator */}
         <div className="flex items-center gap-2 shrink-0">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00] led-pulse shrink-0" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00] shrink-0" />
           <span className="text-[13px] font-semibold tracking-[0.2em] text-[#F2F1ED] uppercase">
             BOOTH
           </span>
         </div>
 
         {/* Center: Source Switch + Desktop Frame Selector */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <div
+          data-tour="layout-duo"
+          className="flex items-center gap-2 sm:gap-3 min-w-0"
+        >
           <div
             className="flex items-center bg-[#0B0B0C] border border-white/[0.08] rounded-[4px] p-0.5 shrink-0"
             role="group"
@@ -249,7 +252,7 @@ export function TopBar({
             onClick={onToggleSound}
             title={soundEnabled ? 'Mute SFX' : 'Enable SFX'}
             aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
-            className="hidden sm:flex w-8 h-8 items-center justify-center rounded-[4px] border border-white/[0.08] text-[#7A7A82] hover:text-[#F2F1ED] hover:border-white/[0.18] transition-colors cursor-pointer"
+            className="w-8 h-8 flex items-center justify-center rounded-[4px] border border-white/[0.08] text-[#7A7A82] hover:text-[#F2F1ED] hover:border-white/[0.18] transition-colors cursor-pointer"
           >
             {soundEnabled ? (
               <Volume2 size={14} strokeWidth={1.5} />

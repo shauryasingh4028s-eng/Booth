@@ -60,7 +60,7 @@ export function ControlDeck({
 
   return (
     <section
-      className="shrink-0 w-full bg-[#141416] border-t border-white/[0.08] flex flex-col select-none z-20"
+      className="shrink-0 w-full bg-[#141416] border-t border-white/[0.08] flex flex-col select-none z-20 machined-surface darkroom-grain"
       aria-label="Filter and optics control deck"
     >
       {/* Contextual Frame Options bar on mobile (when relevant) */}
@@ -227,7 +227,10 @@ export function ControlDeck({
       {/* Main Strip: Horizontally Scrollable Filter Rail + Desktop Right Adjustment Module */}
       <div className="flex flex-col md:flex-row md:items-stretch">
         {/* Filter Rail */}
-        <div className="relative flex-1 min-w-0 flex items-stretch">
+        <div
+          data-tour="filters"
+          className="relative flex-1 min-w-0 flex items-stretch"
+        >
           <div className="flex-1 min-w-0 h-[108px] md:h-[112px] px-3 sm:px-4 py-2.5 md:py-3 flex items-center gap-2.5 overflow-x-auto booth-scroll overscroll-x-contain">
             {visibleFilters.length === 0 ? (
               <div className="w-full h-full flex items-center justify-center px-2">
@@ -252,7 +255,7 @@ export function ControlDeck({
                       onClick={() => onSelectFilter(filter)}
                       className={`relative w-[94px] h-[68px] rounded-[4px] overflow-hidden border transition-all cursor-pointer focus:outline-none ${
                         isActive
-                          ? 'border-[#FF4D00] ring-1 ring-[#FF4D00]/40'
+                          ? 'border-[#FF4D00] ring-[1.5px] ring-[#FF4D00]/75 -translate-y-[1px]'
                           : 'border-white/[0.1] group-hover:border-white/[0.28]'
                       }`}
                       style={

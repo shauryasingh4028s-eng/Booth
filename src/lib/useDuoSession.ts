@@ -192,6 +192,8 @@ export interface UseDuoSessionReturn {
   ) => void;
   photoFrameId: string;
   setPhotoFrameId: (frameId: string) => void;
+  caption: string;
+  setCaption: (next: string) => void;
   joinRoom: (code: string, isHost?: boolean) => Promise<void>;
   retryConnection: () => Promise<void>;
   leaveRoom: () => Promise<void>;
@@ -223,6 +225,8 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
   });
   const [stickers, setStickersState] = useState<PlacedSticker[]>([]);
   const [photoFrameId, setPhotoFrameIdState] = useState<string>('classic');
+  const [caption, setCaptionState] = useState<string>('');
+  const captionSyncTimerRef = useRef<number | null>(null);
 
   const signalRef = useRef<DuoSignalingHandle | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
@@ -270,6 +274,7 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     setRows(createEmptyRows());
     setStickersState([]);
     setPhotoFrameIdState('classic');
+    setCaptionState('');
     setLocalSurpriseReady(false);
     setSurpriseRevealed(false);
     setPartnerProgress({ count: 0, total, ready: false });
@@ -405,6 +410,7 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
             | ChunkMeta
             | { type: 'stickers-sync'; stickers: PlacedSticker[] }
             | { type: 'frame-sync'; frameId: string }
+            | { type: 'caption-sync'; caption: string }
             | { type: 'duo-retake' };
           if ('type' in msg && msg.type === 'stickers-sync' && Array.isArray(msg.stickers)) {
             setStickersState(msg.stickers);
@@ -412,6 +418,10 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
           }
           if ('type' in msg && msg.type === 'frame-sync' && typeof msg.frameId === 'string') {
             setPhotoFrameIdState(msg.frameId);
+            return;
+          }
+          if ('type' in msg && msg.type === 'caption-sync' && typeof msg.caption === 'string') {
+            setCaptionState(msg.caption.slice(0, 28));
             return;
           }
           if ('type' in msg && msg.type === 'duo-retake') {
@@ -1058,6 +1068,25 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     }
   }, []);
 
+  const setCaption = useCallback((next: string) => {
+    const sanitized = next.slice(0, 28);
+    setCaptionState(sanitized);
+    if (captionSyncTimerRef.current) {
+      window.clearTimeout(captionSyncTimerRef.current);
+    }
+    captionSyncTimerRef.current = window.setTimeout(() => {
+      captionSyncTimerRef.current = null;
+      const dc = dcRef.current;
+      if (dc && dc.readyState === 'open') {
+        try {
+          dc.send(JSON.stringify({ type: 'caption-sync', caption: sanitized }));
+        } catch {
+          // Gracefully fall back to local-only caption editing
+        }
+      }
+    }, 80);
+  }, []);
+
   const discardSession = useCallback(() => {
     soundEngine.playTick();
     const total = shotCountRef.current;
@@ -1195,6 +1224,8 @@ export function useDuoSession(active: boolean): UseDuoSessionReturn {
     setStickers,
     photoFrameId,
     setPhotoFrameId,
+    caption,
+    setCaption,
     joinRoom,
     retryConnection,
     leaveRoom,
