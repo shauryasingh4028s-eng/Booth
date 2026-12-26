@@ -58,7 +58,7 @@ export function CaptionTray({
   onFocusChange,
 }: CaptionTrayProps) {
   return (
-    <div className="w-full max-w-md bg-[#141416] border border-white/[0.1] rounded-[4px] px-3 py-2 flex items-center gap-2 machined-surface animate-tray-enter">
+    <div className="w-full max-w-md bg-[#161618] border border-white/[0.09] rounded-lg px-3 py-2 flex items-center gap-2 machined-surface animate-tray-enter">
       <input
         type="text"
         value={value}
@@ -76,10 +76,10 @@ export function CaptionTray({
             onDone();
           }
         }}
-        className="flex-1 min-w-0 h-7 px-2 rounded-[3px] bg-[#0B0B0C] border border-white/[0.08] font-mono text-[11px] tracking-wider uppercase text-[#F2F1ED] placeholder:text-[#7A7A82]/55 focus:outline-none focus:border-[#FF4D00]"
+        className="flex-1 min-w-0 h-7 px-2 rounded-lg bg-[#0E0E10] border border-white/[0.09] font-mono text-[11px] tracking-wider uppercase text-[#F4F3EF] placeholder:text-[#8E8E96]/55 focus:outline-none focus:border-[#FF4D00]"
       />
 
-      <span className="shrink-0 font-mono text-[10px] tracking-[0.08em] text-[#7A7A82] tabular-nums">
+      <span className="shrink-0 font-mono text-[10px] tracking-[0.08em] text-[#8E8E96] tabular-nums">
         {value.length}/{CAPTION_MAX_LENGTH}
       </span>
 
@@ -92,7 +92,7 @@ export function CaptionTray({
           }}
           title="Clear caption"
           aria-label="Clear caption"
-          className="shrink-0 w-7 h-7 flex items-center justify-center rounded-[3px] border border-white/[0.08] bg-[#0B0B0C] text-[#7A7A82] hover:text-[#FF4D00] hover:border-[#FF4D00] transition-colors cursor-pointer"
+          className="shrink-0 w-7 h-7 flex items-center justify-center rounded-lg border border-white/[0.09] bg-[#202024] text-[#8E8E96] hover:text-[#FF4D00] hover:border-[#FF4D00] transition-colors cursor-pointer"
         >
           <X size={12} strokeWidth={1.5} />
         </button>
@@ -104,7 +104,7 @@ export function CaptionTray({
           soundEngine.playTick();
           onDone();
         }}
-        className="shrink-0 h-7 px-2.5 rounded-[3px] bg-[#F2F1ED] text-[#0B0B0C] font-mono text-[10px] font-semibold tracking-[0.12em] uppercase hover:bg-[#FF4D00] transition-colors cursor-pointer"
+        className="shrink-0 h-7 px-2.5 rounded-lg bg-[#F4F3EF] text-[#0E0E10] font-mono text-[10px] font-semibold tracking-[0.12em] uppercase hover:bg-[#FF4D00] transition-colors cursor-pointer"
       >
         DONE
       </button>

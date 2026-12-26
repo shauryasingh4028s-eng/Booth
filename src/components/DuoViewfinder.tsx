@@ -828,7 +828,7 @@ export function DuoViewfinder({
                     }`}
                   />
                   {isSurpriseHidden && (
-                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#111113] backdrop-blur-md px-4 text-center">
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#161618]/95 px-4 text-center">
                       <span className="text-[10px] font-mono tracking-[0.14em] uppercase text-[#F2F1ED]/85">
                         PARTNER CAMERA HIDDEN · SURPRISE MODE
                       </span>
@@ -880,10 +880,10 @@ export function DuoViewfinder({
                 <button
                   type="button"
                   onClick={session.cycleTimer}
-                  className={`min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-[4px] border text-[10px] font-mono tracking-[0.1em] uppercase backdrop-blur-sm cursor-pointer ${
+                  className={`min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-lg border text-[10px] font-mono tracking-[0.1em] uppercase cursor-pointer ${
                     session.timerSeconds === 0
-                      ? 'border-white/[0.12] bg-[#141416]/85 text-[#7A7A82] hover:text-[#F2F1ED]'
-                      : 'border-[#FF4D00] bg-[#FF4D00]/20 text-[#F2F1ED]'
+                      ? 'border-white/[0.09] bg-[rgba(22,22,24,0.92)] text-[#8E8E96] hover:text-[#F4F3EF]'
+                      : 'border-[#FF4D00] bg-[#FF4D00]/20 text-[#F4F3EF]'
                   }`}
                 >
                   {session.timerSeconds === 0 ? (
@@ -927,7 +927,7 @@ export function DuoViewfinder({
                     disabled={session.isBusy}
                     title="Retake Duo strip"
                     aria-label="Retake Duo strip"
-                    className="min-h-[44px] md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-[4px] border border-white/[0.16] bg-[#141416]/90 text-[10px] font-mono tracking-[0.1em] uppercase text-[#F2F1ED] hover:border-[#FF4D00] hover:text-[#FF4D00] backdrop-blur-sm transition-colors cursor-pointer"
+                    className="min-h-[44px] md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-lg border border-white/[0.09] bg-[rgba(22,22,24,0.92)] text-[10px] font-mono tracking-[0.1em] uppercase text-[#F4F3EF] hover:border-[#FF4D00] hover:text-[#FF4D00] transition-colors cursor-pointer"
                   >
                     <RotateCcw size={11} strokeWidth={1.5} />
                     <span>RETAKE</span>

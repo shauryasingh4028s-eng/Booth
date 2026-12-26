@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import {
   Clock,
   Heart,
@@ -51,7 +51,7 @@ interface ControlDeckProps {
   onSave?: () => void;
 }
 
-export function ControlDeck({
+export const ControlDeck = memo(function ControlDeck({
   activeTab,
   onTabChange,
   visibleFilters,
@@ -99,7 +99,7 @@ export function ControlDeck({
 
   return (
     <section
-      className="shrink-0 w-full bg-[#0B0B0C]/95 md:bg-[#141416] border-t border-white/[0.08] flex flex-col select-none z-20 machined-surface darkroom-grain"
+      className="shrink-0 w-full bg-[#161618] border-t border-white/[0.09] flex flex-col select-none z-20 machined-surface darkroom-grain"
       aria-label="Filter and optics control deck"
     >
       {/* Mobile-only 3-Row Native Camera Thumb-Zone Dock (< 768px) */}
@@ -133,10 +133,10 @@ export function ControlDeck({
                   key={frame.id}
                   type="button"
                   onClick={() => onFrameChange(frame.id)}
-                  className={`shrink-0 px-3 py-1 text-[10px] font-mono font-medium tracking-[0.12em] uppercase rounded-[3px] border transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`shrink-0 px-3 py-1 text-[10px] font-mono font-medium tracking-[0.12em] uppercase rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
                     active
-                      ? 'bg-[#F2F1ED] text-[#0B0B0C] border-[#F2F1ED]'
-                      : 'bg-[#141416] text-[#7A7A82] border-white/[0.08]'
+                      ? 'bg-[#F4F3EF] text-[#0E0E10] border-[#F4F3EF]'
+                      : 'bg-[#202024] text-[#8E8E96] border-white/[0.09]'
                   }`}
                 >
                   {frame.label}
@@ -156,7 +156,7 @@ export function ControlDeck({
               type="button"
               onClick={onShuffle}
               aria-label="Shuffle random filter"
-              className="shrink-0 w-10 h-[54px] rounded-[4px] border border-white/[0.1] bg-[#141416] flex flex-col items-center justify-center gap-1 text-[#7A7A82] hover:text-[#F2F1ED] cursor-pointer"
+              className="shrink-0 w-10 h-[54px] rounded-lg border border-white/[0.09] bg-[#202024] flex flex-col items-center justify-center gap-1 text-[#8E8E96] hover:text-[#F4F3EF] cursor-pointer"
             >
               <Shuffle size={14} strokeWidth={1.5} />
               <span className="text-[8px] font-mono tracking-[0.08em] uppercase">RAND</span>
@@ -220,10 +220,10 @@ export function ControlDeck({
             <button
               type="button"
               onClick={() => mobileUploadRef.current?.click()}
-              className="min-w-[60px] h-11 px-2.5 flex flex-col items-center justify-center gap-0.5 rounded-[4px] border border-white/[0.1] bg-[#141416] text-[#F2F1ED] cursor-pointer"
+              className="min-w-[60px] h-11 px-2.5 flex flex-col items-center justify-center gap-0.5 rounded-lg border border-white/[0.09] bg-[#202024] text-[#F4F3EF] cursor-pointer"
             >
-              <ImagePlus size={16} strokeWidth={1.5} className="text-[#7A7A82]" />
-              <span className="text-[8px] font-mono tracking-[0.1em] uppercase text-[#7A7A82]">
+              <ImagePlus size={16} strokeWidth={1.5} className="text-[#8E8E96]" />
+              <span className="text-[8px] font-mono tracking-[0.1em] uppercase text-[#8E8E96]">
                 UPLOAD
               </span>
             </button>
@@ -288,7 +288,7 @@ export function ControlDeck({
                   onClick={onFlipCamera}
                   disabled={shutterDisabled}
                   aria-label="Flip camera"
-                  className="w-10 h-11 flex items-center justify-center rounded-[4px] border border-white/[0.1] bg-[#141416] text-[#F2F1ED] cursor-pointer"
+                  className="w-10 h-10 flex items-center justify-center rounded-full border border-white/[0.09] bg-[#202024] text-[#F4F3EF] cursor-pointer"
                 >
                   <RefreshCw size={15} strokeWidth={1.5} />
                 </button>
@@ -298,10 +298,10 @@ export function ControlDeck({
                   type="button"
                   onClick={onToggleRingLight}
                   aria-label="Toggle ring light"
-                  className={`w-10 h-11 flex items-center justify-center rounded-[4px] border cursor-pointer ${
+                  className={`w-10 h-10 flex items-center justify-center rounded-full border cursor-pointer ${
                     ringLight
-                      ? 'border-[#F2F1ED] bg-[#FFF4E4] text-[#0B0B0C]'
-                      : 'border-white/[0.1] bg-[#141416] text-[#F2F1ED]'
+                      ? 'border-[#F4F3EF] bg-[#FFF4E4] text-[#0E0E10]'
+                      : 'border-white/[0.09] bg-[#202024] text-[#F4F3EF]'
                   }`}
                 >
                   <Sun size={15} strokeWidth={1.5} />
@@ -549,7 +549,7 @@ export function ControlDeck({
                         e.stopPropagation();
                         onToggleFavorite(filter.id);
                       }}
-                      className="fav-heart-btn absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-black/55 backdrop-blur-[2px] flex items-center justify-center transition-all duration-150 hover:scale-110 active:scale-95 cursor-pointer z-10"
+                      className="fav-heart-btn absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[rgba(22,22,24,0.88)] flex items-center justify-center transition-all duration-150 hover:scale-110 active:scale-95 cursor-pointer z-10"
                     >
                       <Heart
                         size={12}
@@ -632,4 +632,4 @@ export function ControlDeck({
       </div>
     </section>
   );
-}
+});

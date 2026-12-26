@@ -1,14 +1,24 @@
 @import "tailwindcss";
 @import "./styles/motion.css";
 
+:root {
+  --bg-chassis: #0E0E10;
+  --bg-deck: #161618;
+  --bg-control: #202024;
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --ink-primary: #F4F3EF;
+  --ink-secondary: #8E8E96;
+  --accent-signal: #FF4D00;
+}
+
 @theme {
-  --color-booth-bg: #0b0b0c;
-  --color-booth-surface: #141416;
-  --color-booth-elevated: #1c1c1f;
-  --color-booth-border: rgba(255, 255, 255, 0.08);
+  --color-booth-bg: #0e0e10;
+  --color-booth-surface: #161618;
+  --color-booth-elevated: #202024;
+  --color-booth-border: rgba(255, 255, 255, 0.09);
   --color-booth-border-strong: rgba(255, 255, 255, 0.16);
-  --color-booth-text: #f2f1ed;
-  --color-booth-muted: #7a7a82;
+  --color-booth-text: #f4f3ef;
+  --color-booth-muted: #8e8e96;
   --color-booth-accent: #ff4d00;
   --font-sans: "Inter", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
@@ -23,10 +33,15 @@
     width: 100%;
     margin: 0;
     padding: 0;
-    background-color: #0b0b0c;
-    color: #f2f1ed;
+    background-color: var(--bg-chassis);
+    color: var(--ink-primary);
     font-family: var(--font-sans);
     overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  button {
+    touch-action: manipulation;
   }
 
   * {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import {
   PHOTOGRAPHIC_FRAMES,
   type PhotographicFrameLayoutId,
@@ -11,7 +11,7 @@ interface FrameTrayProps {
   onSelectFrame: (frameId: string) => void;
 }
 
-export function FrameTray({
+export const FrameTray = memo(function FrameTray({
   layoutId,
   selectedFrameId,
   onSelectFrame,
@@ -20,12 +20,12 @@ export function FrameTray({
   const isStrip = layoutId === '4-strip';
 
   return (
-    <div className="w-full max-w-2xl bg-[#141416] border border-white/[0.08] rounded-[4px] overflow-hidden machined-surface animate-tray-enter">
-      <div className="px-3 py-1.5 border-b border-white/[0.08] flex items-center justify-between gap-2">
-        <span className="text-[9px] font-mono tracking-[0.14em] uppercase text-[#7A7A82]">
+    <div className="w-full max-w-2xl bg-[#161618] border border-white/[0.09] rounded-lg overflow-hidden machined-surface animate-tray-enter">
+      <div className="px-3 py-1.5 border-b border-white/[0.09] flex items-center justify-between gap-2">
+        <span className="text-[9px] font-mono tracking-[0.14em] uppercase text-[#8E8E96]">
           {isStrip ? '4-STRIP FRAMES' : 'POLAROID FRAMES'}
         </span>
-        <span className="text-[9px] font-mono tracking-[0.1em] uppercase text-[#F2F1ED]/80">
+        <span className="text-[9px] font-mono tracking-[0.1em] uppercase text-[#F4F3EF]/85">
           {PHOTOGRAPHIC_FRAMES.find((f) => f.id === selectedFrameId)?.label ?? 'CLASSIC'}
         </span>
       </div>
@@ -44,10 +44,10 @@ export function FrameTray({
                 soundEngine.playFrameSnap();
                 onSelectFrame(frame.id);
               }}
-              className={`shrink-0 flex flex-col items-center gap-1 p-1.5 rounded-[3px] border transition-all cursor-pointer ${
+              className={`shrink-0 flex flex-col items-center gap-1 p-1.5 rounded-lg border transition-all cursor-pointer ${
                 active
                   ? 'border-[#FF4D00] ring-[1.5px] ring-[#FF4D00]/75 bg-[#FF4D00]/12 -translate-y-[1px]'
-                  : 'border-white/[0.08] bg-[#0B0B0C] hover:border-white/[0.24]'
+                  : 'border-white/[0.09] bg-[#202024] hover:border-white/[0.24]'
               }`}
               title={frame.label}
               aria-label={`Select ${frame.label} frame`}
@@ -101,4 +101,4 @@ export function FrameTray({
       </div>
     </div>
   );
-}
+});

@@ -80,6 +80,10 @@ uniform float uSpecialParam2;
 // Composite mode: 0 = render base filtered (no bloom), 1 = composite bloom/grain/intensity
 uniform int uStage;
 
+// Live camera optical overrides
+uniform float uManualExposure;
+uniform float uZoom;
+
 ${GLSL_HELPERS}
 
 vec3 sampleSafe(vec2 uv) {
@@ -729,22 +733,32 @@ vec3 computeFiltered(vec2 uv) {
 }
 
 void main() {
+  vec2 zUv = (vUv - 0.5) / max(1.0, uZoom) + 0.5;
+  float evMult = exp2(clamp(uManualExposure, -2.0, 2.0));
+
   if (uPassthrough == 1) {
-    fragColor = vec4(texture(uSource, vUv).rgb, 1.0);
+    vec3 rawPass = texture(uSource, clamp(zUv, vec2(0.001), vec2(0.999))).rgb;
+    if (abs(uManualExposure) > 0.001) {
+      rawPass = pow(clamp(pow(max(vec3(0.0), rawPass), vec3(2.2)) * evMult, 0.0, 1.0), vec3(1.0 / 2.2));
+    }
+    fragColor = vec4(rawPass, 1.0);
     return;
   }
 
   if (uStage == 0) {
     // Stage 0: filtered base converted to Linear RGB for RGBA16F Bright-Pass
-    vec3 filtered = computeFiltered(vUv);
-    fragColor = vec4(pow(max(vec3(0.0), filtered), vec3(2.2)), 1.0);
+    vec3 filtered = computeFiltered(zUv);
+    fragColor = vec4(pow(max(vec3(0.0), filtered), vec3(2.2)) * evMult, 1.0);
     return;
   }
 
   // Stage 1: Single sRGB -> Linear -> Optical Bloom & Dehancer Halation -> White-Anchored AgX -> sRGB
-  vec3 rawOriginal = sampleSafe(vUv);
-  vec3 filteredSrgb = computeFiltered(vUv);
-  vec3 linCol = pow(max(vec3(0.0), filteredSrgb), vec3(2.2));
+  vec3 rawOriginal = sampleSafe(zUv);
+  if (abs(uManualExposure) > 0.001) {
+    rawOriginal = pow(clamp(pow(max(vec3(0.0), rawOriginal), vec3(2.2)) * evMult, 0.0, 1.0), vec3(1.0 / 2.2));
+  }
+  vec3 filteredSrgb = computeFiltered(zUv);
+  vec3 linCol = pow(max(vec3(0.0), filteredSrgb), vec3(2.2)) * evMult;
   float baseLuma = luma(filteredSrgb);
 
   // 1) Pro-Mist / CineBloom with Save Lights highlight compression

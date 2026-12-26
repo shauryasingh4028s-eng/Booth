@@ -11,6 +11,8 @@ export interface RenderOptions {
   time?: number;
   bypassFilter?: boolean;
   slotSeed?: number;
+  manualExposure?: number;
+  zoom?: number;
 }
 
 export interface ExportArtifact {
@@ -46,7 +48,9 @@ export function renderFilteredFrame(
     filter.params,
     controls,
     options.time ?? 0,
-    options.bypassFilter ?? false
+    options.bypassFilter ?? false,
+    options.manualExposure ?? 0,
+    options.zoom ?? 1
   );
 
   const out = document.createElement('canvas');

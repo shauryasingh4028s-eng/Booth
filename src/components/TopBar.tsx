@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX, Shuffle, Download, X, Users, Trash2, HelpCircle } from 'lucide-react';
+import { Volume2, VolumeX, Shuffle, Download, X, Users, Trash2, HelpCircle, Grid3x3 } from 'lucide-react';
 import { BOOTH_FRAMES } from '../frames/registry';
 import type { BoothFrameId } from '../frames/types';
 
@@ -141,6 +141,8 @@ interface TopBarProps {
   onFrameChange: (frame: BoothFrameId) => void;
   soundEnabled: boolean;
   onToggleSound: () => void;
+  alignEnabled: boolean;
+  onToggleAlign: () => void;
   onShuffle: () => void;
   onSave: () => void;
   canSave: boolean;
@@ -157,6 +159,8 @@ export function TopBar({
   onFrameChange,
   soundEnabled,
   onToggleSound,
+  alignEnabled,
+  onToggleAlign,
   onShuffle,
   onSave,
   canSave,
@@ -166,13 +170,13 @@ export function TopBar({
   onOpenTutorial,
 }: TopBarProps) {
   return (
-    <div className="shrink-0 w-full bg-[#141416] border-b border-white/[0.08] select-none z-20 machined-surface">
+    <div className="shrink-0 w-full bg-[#161618] border-b border-white/[0.09] select-none z-20 machined-surface">
       {/* Mobile-only minimal single-row Top Bar (< 768px) */}
       <header className="md:hidden h-12 w-full px-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 shrink-0">
           <div className="flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00] shrink-0" />
-            <span className="text-[13px] font-semibold tracking-[0.2em] text-[#F2F1ED] uppercase">
+            <span className="text-[13px] font-semibold tracking-[0.2em] text-[#F4F3EF] uppercase">
               BOOTH
             </span>
           </div>
@@ -182,16 +186,16 @@ export function TopBar({
             onClick={() =>
               onSourceModeChange(sourceMode === 'duo' ? 'camera' : 'duo')
             }
-            className={`h-7 px-2.5 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono font-medium tracking-[0.12em] uppercase transition-colors cursor-pointer ${
+            className={`h-7 px-2.5 flex items-center gap-1.5 rounded-lg border text-[10px] font-mono font-medium tracking-[0.12em] uppercase transition-colors cursor-pointer ${
               sourceMode === 'duo'
-                ? 'bg-[#FF4D00] text-[#0B0B0C] border-[#FF4D00]'
-                : 'bg-[#0B0B0C] text-[#F2F1ED] border-[#FF4D00]/45 hover:border-[#FF4D00]'
+                ? 'bg-[#FF4D00] text-[#0E0E10] border-[#FF4D00]'
+                : 'bg-[#202024] text-[#F4F3EF] border-white/[0.09] hover:border-[#FF4D00]'
             }`}
           >
             <Users
               size={12}
               strokeWidth={1.5}
-              className={sourceMode === 'duo' ? 'text-[#0B0B0C]' : 'text-[#FF4D00]'}
+              className={sourceMode === 'duo' ? 'text-[#0E0E10]' : 'text-[#FF4D00]'}
             />
             <span>DUO</span>
           </button>
@@ -200,10 +204,23 @@ export function TopBar({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
+            onClick={onToggleAlign}
+            title={alignEnabled ? 'Hide aligner grid' : 'Show horizon aligner & grid'}
+            aria-label={alignEnabled ? 'Hide aligner grid' : 'Show horizon aligner and grid'}
+            className={`w-8 h-8 flex items-center justify-center rounded-full border transition-colors cursor-pointer ${
+              alignEnabled
+                ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#FF4D00]'
+                : 'border-white/[0.09] bg-[#202024] text-[#8E8E96] hover:text-[#F4F3EF]'
+            }`}
+          >
+            <Grid3x3 size={14} strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
             onClick={onToggleSound}
             title={soundEnabled ? 'Mute SFX' : 'Enable SFX'}
             aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
-            className="w-8 h-8 flex items-center justify-center rounded-[4px] border border-white/[0.08] text-[#7A7A82] hover:text-[#F2F1ED] transition-colors cursor-pointer"
+            className="w-8 h-8 flex items-center justify-center rounded-full border border-white/[0.09] bg-[#202024] text-[#8E8E96] hover:text-[#F4F3EF] transition-colors cursor-pointer"
           >
             {soundEnabled ? (
               <Volume2 size={14} strokeWidth={1.5} />
@@ -216,7 +233,7 @@ export function TopBar({
             onClick={onOpenTutorial}
             title="How to use BOOTH"
             aria-label="Open quick guide"
-            className="w-8 h-8 flex items-center justify-center rounded-[4px] border border-white/[0.08] text-[#7A7A82] hover:text-[#F2F1ED] transition-colors cursor-pointer"
+            className="w-8 h-8 flex items-center justify-center rounded-full border border-white/[0.09] bg-[#202024] text-[#8E8E96] hover:text-[#F4F3EF] transition-colors cursor-pointer"
           >
             <HelpCircle size={14} strokeWidth={1.5} />
           </button>
@@ -228,7 +245,7 @@ export function TopBar({
         {/* Left: Wordmark + Static Hardware Indicator */}
         <div className="flex items-center gap-2 shrink-0">
           <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00] shrink-0" />
-          <span className="text-[13px] font-semibold tracking-[0.2em] text-[#F2F1ED] uppercase">
+          <span className="text-[13px] font-semibold tracking-[0.2em] text-[#F4F3EF] uppercase">
             BOOTH
           </span>
         </div>
@@ -239,7 +256,7 @@ export function TopBar({
           className="flex items-center gap-2 sm:gap-3 min-w-0"
         >
           <div
-            className="flex items-center bg-[#0B0B0C] border border-white/[0.08] rounded-[4px] p-0.5 shrink-0"
+            className="flex items-center bg-[#0E0E10] border border-white/[0.09] rounded-lg p-0.5 shrink-0"
             role="group"
             aria-label="Input source"
           >
@@ -251,15 +268,15 @@ export function TopBar({
                   key={mode}
                   type="button"
                   onClick={() => onSourceModeChange(mode)}
-                  className={`px-2 sm:px-2.5 py-1 flex items-center gap-1.5 text-[10px] font-mono font-medium tracking-[0.12em] uppercase rounded-[2px] transition-colors cursor-pointer ${
+                  className={`px-2 sm:px-2.5 py-1 flex items-center gap-1.5 text-[10px] font-mono font-medium tracking-[0.12em] uppercase rounded-lg transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[#FF4D00] text-[#0B0B0C]'
+                      ? 'bg-[#FF4D00] text-[#0E0E10]'
                       : isDuo
-                        ? 'text-[#F2F1ED] border border-[#FF4D00]/45 hover:border-[#FF4D00]'
-                        : 'text-[#7A7A82] hover:text-[#F2F1ED]'
+                        ? 'text-[#F4F3EF] border border-[#FF4D00]/45 hover:border-[#FF4D00]'
+                        : 'text-[#8E8E96] hover:text-[#F4F3EF]'
                   }`}
                 >
-                  {isDuo && <Users size={12} strokeWidth={1.5} className={active ? 'text-[#0B0B0C]' : 'text-[#FF4D00]'} />}
+                  {isDuo && <Users size={12} strokeWidth={1.5} className={active ? 'text-[#0E0E10]' : 'text-[#FF4D00]'} />}
                   <span>{mode}</span>
                 </button>
               );
@@ -268,7 +285,7 @@ export function TopBar({
 
           {/* Desktop Booth Output Frame Selector */}
           <div
-            className="hidden md:flex items-center bg-[#0B0B0C] border border-white/[0.08] rounded-[4px] p-0.5 shrink-0"
+            className="hidden md:flex items-center bg-[#0E0E10] border border-white/[0.09] rounded-lg p-0.5 shrink-0"
             role="group"
             aria-label="Output frame"
           >
@@ -279,10 +296,10 @@ export function TopBar({
                   key={frame.id}
                   type="button"
                   onClick={() => onFrameChange(frame.id)}
-                  className={`px-2.5 py-1 text-[10px] font-mono font-medium tracking-[0.12em] uppercase rounded-[2px] transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 text-[10px] font-mono font-medium tracking-[0.12em] uppercase rounded-lg transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[#F2F1ED] text-[#0B0B0C]'
-                      : 'text-[#7A7A82] hover:text-[#F2F1ED]'
+                      ? 'bg-[#F4F3EF] text-[#0E0E10]'
+                      : 'text-[#8E8E96] hover:text-[#F4F3EF]'
                   }`}
                 >
                   {frame.label}
@@ -297,10 +314,23 @@ export function TopBar({
           <InstallButton />
           <button
             type="button"
+            onClick={onToggleAlign}
+            title={alignEnabled ? 'Hide aligner grid' : 'Show horizon aligner & grid'}
+            aria-label={alignEnabled ? 'Hide aligner grid' : 'Show horizon aligner and grid'}
+            className={`w-8 h-8 flex items-center justify-center rounded-full border transition-colors cursor-pointer ${
+              alignEnabled
+                ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#FF4D00]'
+                : 'border-white/[0.09] bg-[#202024] text-[#8E8E96] hover:text-[#F4F3EF] hover:border-white/[0.18]'
+            }`}
+          >
+            <Grid3x3 size={14} strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
             onClick={onOpenTutorial}
             title="How to use BOOTH"
             aria-label="Open quick guide"
-            className="w-8 h-8 flex items-center justify-center rounded-[4px] border border-white/[0.08] text-[#7A7A82] hover:text-[#F2F1ED] hover:border-white/[0.18] transition-colors cursor-pointer"
+            className="w-8 h-8 flex items-center justify-center rounded-full border border-white/[0.09] bg-[#202024] text-[#8E8E96] hover:text-[#F4F3EF] hover:border-white/[0.18] transition-colors cursor-pointer"
           >
             <HelpCircle size={14} strokeWidth={1.5} />
           </button>
@@ -309,7 +339,7 @@ export function TopBar({
             onClick={onToggleSound}
             title={soundEnabled ? 'Mute SFX' : 'Enable SFX'}
             aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
-            className="w-8 h-8 flex items-center justify-center rounded-[4px] border border-white/[0.08] text-[#7A7A82] hover:text-[#F2F1ED] hover:border-white/[0.18] transition-colors cursor-pointer"
+            className="w-8 h-8 flex items-center justify-center rounded-full border border-white/[0.09] bg-[#202024] text-[#8E8E96] hover:text-[#F4F3EF] hover:border-white/[0.18] transition-colors cursor-pointer"
           >
             {soundEnabled ? (
               <Volume2 size={14} strokeWidth={1.5} />
@@ -323,7 +353,7 @@ export function TopBar({
             onClick={onShuffle}
             title="Shuffle filter"
             aria-label="Shuffle random filter"
-            className="hidden sm:flex h-8 px-2.5 items-center gap-1.5 rounded-[4px] border border-white/[0.08] text-[10px] font-mono tracking-[0.1em] uppercase text-[#7A7A82] hover:text-[#F2F1ED] hover:border-white/[0.18] transition-colors cursor-pointer"
+            className="hidden sm:flex h-8 px-2.5 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#202024] text-[10px] font-mono tracking-[0.1em] uppercase text-[#8E8E96] hover:text-[#F4F3EF] hover:border-white/[0.18] transition-colors cursor-pointer"
           >
             <Shuffle size={13} strokeWidth={1.5} />
             <span className="hidden lg:inline">SHUFFLE</span>
@@ -334,7 +364,7 @@ export function TopBar({
               type="button"
               onClick={onDiscard}
               aria-label="Retake photos"
-              className="min-h-[36px] md:min-h-0 h-8 px-2.5 sm:px-3 py-1.5 flex items-center gap-1.5 rounded-[4px] bg-[#141416] border border-white/[0.12] text-[#F2F1ED] hover:border-[#FF4D00] hover:text-[#FF4D00] transition-colors font-mono text-[10px] sm:text-[11px] tracking-wider uppercase cursor-pointer"
+              className="min-h-[36px] md:min-h-0 h-8 px-2.5 sm:px-3 py-1.5 flex items-center gap-1.5 rounded-lg bg-[#202024] border border-white/[0.09] text-[#F4F3EF] hover:border-[#FF4D00] hover:text-[#FF4D00] transition-colors font-mono text-[10px] sm:text-[11px] tracking-wider uppercase cursor-pointer"
             >
               <Trash2 size={11} strokeWidth={1.5} />
               <span>RETAKE</span>
@@ -345,10 +375,10 @@ export function TopBar({
             type="button"
             onClick={onSave}
             disabled={!canSave || isSaving}
-            className={`min-h-[36px] md:min-h-0 h-8 px-3 sm:px-3.5 flex items-center gap-1.5 rounded-[4px] text-[10px] font-mono font-semibold tracking-[0.14em] uppercase transition-colors cursor-pointer ${
+            className={`min-h-[36px] md:min-h-0 h-8 px-3 sm:px-3.5 flex items-center gap-1.5 rounded-lg text-[10px] font-mono font-semibold tracking-[0.14em] uppercase transition-colors cursor-pointer ${
               canSave
-                ? 'bg-[#F2F1ED] text-[#0B0B0C] hover:bg-[#FF4D00] hover:text-[#0B0B0C]'
-                : 'bg-white/[0.06] text-[#7A7A82] cursor-not-allowed'
+                ? 'bg-[#FF4D00] text-[#0E0E10] hover:bg-[#F4F3EF]'
+                : 'bg-[#202024] text-[#8E8E96] cursor-not-allowed'
             }`}
           >
             <Download size={13} strokeWidth={1.75} />

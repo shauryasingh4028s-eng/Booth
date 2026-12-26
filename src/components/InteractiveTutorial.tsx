@@ -270,7 +270,7 @@ export function InteractiveTutorial({
           width: `${cardPosition.width}px`,
           transition: bracketTransition,
         }}
-        className="pointer-events-auto fixed bg-[#141416]/95 backdrop-blur-md border border-white/[0.12] rounded-[6px] p-3.5 shadow-[0_24px_60px_rgba(0,0,0,0.8)] flex flex-col gap-3"
+        className="pointer-events-auto fixed bg-[rgba(22,22,24,0.95)] border border-white/[0.09] rounded-lg p-3.5 shadow-[0_24px_60px_rgba(0,0,0,0.8)] flex flex-col gap-3"
       >
         {/* Top Row: 4-Segment Progress Bar + Counter + SKIP */}
         <div className="flex items-center justify-between gap-3">

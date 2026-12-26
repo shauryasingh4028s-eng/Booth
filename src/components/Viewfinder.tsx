@@ -1,16 +1,18 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Upload,
   Eye,
   Timer,
   TimerOff,
   Camera,
-  RefreshCw,
   SwitchCamera,
   RotateCcw,
+  Sun,
 } from 'lucide-react';
 import type { BoothFrameId, StoryFitMode } from '../frames/types';
 import type { SourceMode } from './TopBar';
+import { ViewfinderAligner } from './ViewfinderAligner';
+import { soundEngine } from '../audio/soundEngine';
 
 interface ViewfinderProps {
   sourceMode: SourceMode;
@@ -28,10 +30,14 @@ interface ViewfinderProps {
   isDragging: boolean;
   onDragStateChange: (dragging: boolean) => void;
   onFileSelected: (files: FileList, replaceSlotIndex?: number) => void;
-  onLoadSample: () => void;
   isComparing: boolean;
   onCompareChange: (comparing: boolean) => void;
   isPrinting: boolean;
+  alignEnabled?: boolean;
+  manualExposure?: number;
+  onManualExposureChange?: (ev: number) => void;
+  zoom?: number;
+  onZoomChange?: (zoom: number) => void;
   // Camera state
   cameraReady: boolean;
   cameraError: string | null;
@@ -72,10 +78,14 @@ export function Viewfinder({
   isDragging,
   onDragStateChange,
   onFileSelected,
-  onLoadSample,
   isComparing,
   onCompareChange,
   isPrinting,
+  alignEnabled = false,
+  manualExposure = 0,
+  onManualExposureChange,
+  zoom = 1,
+  onZoomChange,
   cameraReady,
   cameraError,
   onRetryCamera,
@@ -111,7 +121,43 @@ export function Viewfinder({
     rectH: number;
   } | null>(null);
 
-  const [sampleLoading, setSampleLoading] = useState(false);
+  // Gesture-first live camera state: tap-to-expose, double-tap flip, pinch-to-zoom
+  const [reticle, setReticle] = useState<{ x: number; y: number } | null>(null);
+  const reticleTimerRef = useRef<number | null>(null);
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const singleTapTimerRef = useRef<number | null>(null);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchBaseRef = useRef<{ dist: number; zoom: number } | null>(null);
+  const evDragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    baseEv: number;
+    moved: boolean;
+  } | null>(null);
+
+  const resetReticleTimer = () => {
+    if (reticleTimerRef.current) {
+      window.clearTimeout(reticleTimerRef.current);
+    }
+    reticleTimerRef.current = window.setTimeout(() => {
+      setReticle(null);
+      reticleTimerRef.current = null;
+    }, 2200);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (reticleTimerRef.current) window.clearTimeout(reticleTimerRef.current);
+      if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current);
+    };
+  }, []);
+
+  // Hide reticle when leaving camera mode
+  useEffect(() => {
+    if (sourceMode !== 'camera' || !cameraReady) {
+      setReticle(null);
+    }
+  }, [sourceMode, cameraReady]);
 
   const canPanStory =
     sourceMode === 'upload' &&
@@ -126,16 +172,6 @@ export function Viewfinder({
     onDragStateChange(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       onFileSelected(e.dataTransfer.files);
-    }
-  };
-
-  const handleSampleClick = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setSampleLoading(true);
-    try {
-      await onLoadSample();
-    } finally {
-      setSampleLoading(false);
     }
   };
 
@@ -290,6 +326,151 @@ export function Viewfinder({
           </>
         )}
 
+        {/* Optical Horizon Leveler + Rule-of-Thirds Grid */}
+        <ViewfinderAligner active={alignEnabled && showActiveCanvas} />
+
+        {/* Live Camera Gesture Zone (Tap-to-Expose, Double-Tap Flip, Pinch-to-Zoom) */}
+        {sourceMode === 'camera' && cameraReady && (
+          <div
+            className="absolute inset-0 z-[5] touch-none"
+            onPointerDown={(e) => {
+              // Ignore clicks on child controls
+              if (e.target !== e.currentTarget) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+              if (pointersRef.current.size === 2) {
+                const pts = Array.from(pointersRef.current.values());
+                const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+                pinchBaseRef.current = { dist: Math.max(10, dist), zoom };
+                evDragRef.current = null;
+                return;
+              }
+
+              evDragRef.current = {
+                pointerId: e.pointerId,
+                startY: e.clientY,
+                baseEv: manualExposure,
+                moved: false,
+              };
+
+              // Store relative tap coords on dataset for tap-to-expose
+              e.currentTarget.dataset.tapX = String(
+                Math.max(12, Math.min(88, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100))
+              );
+              e.currentTarget.dataset.tapY = String(
+                Math.max(15, Math.min(85, ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100))
+              );
+            }}
+            onPointerMove={(e) => {
+              if (!pointersRef.current.has(e.pointerId)) return;
+              pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+              if (pointersRef.current.size === 2 && pinchBaseRef.current && onZoomChange) {
+                const pts = Array.from(pointersRef.current.values());
+                const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+                const nextZoom = Math.max(
+                  1,
+                  Math.min(3, pinchBaseRef.current.zoom * (dist / pinchBaseRef.current.dist))
+                );
+                onZoomChange(Number(nextZoom.toFixed(2)));
+                return;
+              }
+
+              const drag = evDragRef.current;
+              if (drag && drag.pointerId === e.pointerId && reticle && onManualExposureChange) {
+                const dy = drag.startY - e.clientY;
+                if (Math.abs(dy) > 6) {
+                  drag.moved = true;
+                  const nextEv = Math.max(-1.5, Math.min(1.5, drag.baseEv + dy / 90));
+                  onManualExposureChange(Number(nextEv.toFixed(2)));
+                  resetReticleTimer();
+                }
+              }
+            }}
+            onPointerUp={(e) => {
+              pointersRef.current.delete(e.pointerId);
+              if (pointersRef.current.size < 2) {
+                pinchBaseRef.current = null;
+              }
+
+              const drag = evDragRef.current;
+              if (!drag || drag.pointerId !== e.pointerId) return;
+              evDragRef.current = null;
+              if (drag.moved) return;
+
+              const now = Date.now();
+              const prev = lastTapRef.current;
+              const tapX = Number(e.currentTarget.dataset.tapX ?? 50);
+              const tapY = Number(e.currentTarget.dataset.tapY ?? 50);
+
+              if (
+                prev &&
+                now - prev.time < 260 &&
+                Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 32
+              ) {
+                // Double-tap -> Flip camera
+                if (singleTapTimerRef.current) {
+                  window.clearTimeout(singleTapTimerRef.current);
+                  singleTapTimerRef.current = null;
+                }
+                lastTapRef.current = null;
+                setReticle(null);
+                soundEngine.playTick();
+                onFlipCamera();
+                return;
+              }
+
+              lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
+              if (singleTapTimerRef.current) {
+                window.clearTimeout(singleTapTimerRef.current);
+              }
+              singleTapTimerRef.current = window.setTimeout(() => {
+                singleTapTimerRef.current = null;
+                setReticle({ x: tapX, y: tapY });
+                resetReticleTimer();
+              }, 220);
+            }}
+            onPointerCancel={(e) => {
+              pointersRef.current.delete(e.pointerId);
+              if (pointersRef.current.size < 2) pinchBaseRef.current = null;
+              evDragRef.current = null;
+            }}
+          />
+        )}
+
+        {/* Tap-to-Expose 44px Reticle + Vertical EV Slider */}
+        {sourceMode === 'camera' && cameraReady && reticle && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute z-20 flex items-center gap-2 -translate-x-1/2 -translate-y-1/2 transition-opacity duration-200"
+            style={{ left: `${reticle.x}%`, top: `${reticle.y}%` }}
+          >
+            <div className="relative w-11 h-11">
+              <span className="absolute top-0 left-0 w-2.5 h-2.5 border-t-[1.5px] border-l-[1.5px] border-[#FF4D00]" />
+              <span className="absolute top-0 right-0 w-2.5 h-2.5 border-t-[1.5px] border-r-[1.5px] border-[#FF4D00]" />
+              <span className="absolute bottom-0 left-0 w-2.5 h-2.5 border-b-[1.5px] border-l-[1.5px] border-[#FF4D00]" />
+              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 border-b-[1.5px] border-r-[1.5px] border-[#FF4D00]" />
+            </div>
+
+            <div className="flex flex-col items-center gap-1">
+              <Sun size={11} strokeWidth={1.5} className="text-[#FF4D00]" />
+              <div className="relative w-[2px] h-14 bg-white/25 rounded-full">
+                <span
+                  className="absolute left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#FF4D00]"
+                  style={{
+                    top: `${Math.max(0, Math.min(100, ((1.5 - manualExposure) / 3) * 100))}%`,
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                />
+              </div>
+              <span className="font-mono text-[8px] text-[#FF4D00] tabular-nums">
+                {manualExposure > 0 ? `+${manualExposure.toFixed(1)}` : manualExposure.toFixed(1)}
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* Active WebGL/Canvas Output */}
         <div
           className={`relative w-full h-full flex items-center justify-center p-2 sm:p-5 ${
@@ -373,48 +554,48 @@ export function Viewfinder({
                 {frameId === '4-cut' ? 'Select 1 to 4 images for strip' : 'PNG, JPG, WEBP'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleSampleClick}
-              disabled={sampleLoading}
-              className="mt-1 text-[11px] font-mono tracking-[0.08em] uppercase text-[#FF4D00] hover:text-[#F2F1ED] underline underline-offset-4 transition-colors cursor-pointer"
-            >
-              {sampleLoading ? 'Loading sample...' : 'Load sample photo'}
-            </button>
           </div>
         )}
 
         {/* Camera Error / Loading State */}
         {sourceMode === 'camera' && !cameraReady && (
-          <div className="w-full max-w-[420px] px-6 sm:px-8 py-9 flex flex-col items-center justify-center gap-3 border border-white/[0.1] bg-[#141416]/80 rounded-[4px] text-center">
-            <Camera size={22} strokeWidth={1.5} className="text-[#7A7A82]" />
+          <div className="w-full max-w-[400px] px-6 sm:px-8 py-9 flex flex-col items-center justify-center gap-3 border border-white/[0.1] bg-[#141416]/85 rounded-[4px] text-center machined-surface">
+            <Camera size={22} strokeWidth={1.5} className="text-[#FF4D00]" />
             <p className="text-[13px] text-[#F2F1ED]">
-              {cameraError ? 'Camera access unavailable' : 'Initializing viewfinder...'}
+              {cameraError ? 'Camera permission needed' : 'Initializing viewfinder...'}
             </p>
-            {cameraError && (
+            {cameraError ? (
               <>
-                <p className="text-[11px] font-mono text-[#7A7A82] max-w-[300px]">
+                <p className="text-[11px] font-mono text-[#7A7A82] max-w-[290px]">
                   {cameraError}
                 </p>
-                <div className="mt-2 flex items-center gap-2">
+                <div className="mt-2 flex items-center gap-2 flex-wrap justify-center">
                   <button
                     type="button"
                     onClick={onRetryCamera}
-                    className="h-10 md:h-8 px-3.5 flex items-center gap-1.5 rounded-[4px] border border-white/[0.14] text-[10px] font-mono tracking-[0.12em] uppercase text-[#F2F1ED] hover:border-[#FF4D00] hover:text-[#FF4D00] transition-colors cursor-pointer"
+                    className="h-10 md:h-9 px-4 flex items-center gap-1.5 rounded-[4px] bg-[#FF4D00] text-[#0B0B0C] text-[10px] font-mono font-semibold tracking-[0.12em] uppercase hover:bg-[#F2F1ED] transition-colors cursor-pointer"
                   >
-                    <RefreshCw size={12} strokeWidth={1.5} />
-                    <span>Retry</span>
+                    <Camera size={12} strokeWidth={1.75} />
+                    <span>ENABLE CAMERA</span>
                   </button>
                   <button
                     type="button"
                     onClick={onSwitchToUpload}
-                    className="h-10 md:h-8 px-3.5 flex items-center gap-1.5 rounded-[4px] bg-[#F2F1ED] text-[#0B0B0C] text-[10px] font-mono font-semibold tracking-[0.12em] uppercase hover:bg-[#FF4D00] transition-colors cursor-pointer"
+                    className="h-10 md:h-9 px-4 flex items-center gap-1.5 rounded-[4px] border border-white/[0.14] bg-[#0B0B0C] text-[#F2F1ED] text-[10px] font-mono tracking-[0.12em] uppercase hover:border-white/[0.3] transition-colors cursor-pointer"
                   >
                     <Upload size={12} strokeWidth={1.5} />
-                    <span>Switch to Upload</span>
+                    <span>UPLOAD PHOTO</span>
                   </button>
                 </div>
               </>
+            ) : (
+              <button
+                type="button"
+                onClick={onSwitchToUpload}
+                className="mt-1 text-[10px] font-mono tracking-[0.12em] uppercase text-[#7A7A82] hover:text-[#F2F1ED] transition-colors cursor-pointer"
+              >
+                UPLOAD PHOTO INSTEAD
+              </button>
             )}
           </div>
         )}
@@ -495,6 +676,39 @@ export function Viewfinder({
           </div>
         )}
 
+        {/* Compact 1× / 2× Zoom Pill centered above bottom bar */}
+        {sourceMode === 'camera' && cameraReady && onZoomChange && (
+          <div className="absolute bottom-2.5 md:bottom-[76px] left-1/2 -translate-x-1/2 flex items-center gap-0.5 p-0.5 rounded-full bg-[rgba(22,22,24,0.92)] border border-white/[0.09] z-20">
+            {[1, 2].map((preset) => {
+              const active =
+                preset === 1 ? zoom < 1.5 : zoom >= 1.5;
+              const label =
+                preset === 2 && zoom > 1.05 && Math.abs(zoom - 2) > 0.15 && zoom < 1.95
+                  ? `${zoom.toFixed(1)}×`
+                  : preset === 2 && zoom > 2.15
+                    ? `${zoom.toFixed(1)}×`
+                    : `${preset}×`;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playTick();
+                    onZoomChange(preset);
+                  }}
+                  className={`h-6 min-w-[30px] px-2 rounded-full font-mono text-[10px] tracking-[0.06em] transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#FF4D00] text-[#0B0B0C] font-semibold'
+                      : 'text-[#F2F1ED]/80 hover:text-[#F2F1ED]'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Desktop Bottom-Center: Camera Shutter Bar (mobile uses thumb-zone dock) */}
         {sourceMode === 'camera' && cameraReady && (
           <div className="hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 items-center gap-3 z-20">
@@ -503,10 +717,10 @@ export function Viewfinder({
               onClick={onCycleTimer}
               title={`Countdown timer: ${timerSeconds === 0 ? 'OFF' : `${timerSeconds}S`} (click to cycle OFF / 3S / 5S)`}
               aria-label={`Countdown timer ${timerSeconds === 0 ? 'off' : `${timerSeconds} seconds`}`}
-              className={`min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-[4px] border text-[10px] font-mono tracking-[0.1em] uppercase backdrop-blur-sm transition-colors cursor-pointer ${
+              className={`min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-lg border text-[10px] font-mono tracking-[0.1em] uppercase transition-colors cursor-pointer ${
                 timerSeconds === 0
-                  ? 'border-white/[0.08] bg-[#141416]/85 text-[#7A7A82] hover:text-[#F2F1ED]'
-                  : 'border-[#FF4D00] bg-[#FF4D00]/20 text-[#F2F1ED]'
+                  ? 'border-white/[0.09] bg-[rgba(22,22,24,0.92)] text-[#8E8E96] hover:text-[#F4F3EF]'
+                  : 'border-[#FF4D00] bg-[#FF4D00]/20 text-[#F4F3EF]'
               }`}
             >
               {timerSeconds === 0 ? (
@@ -546,7 +760,7 @@ export function Viewfinder({
               disabled={countdown !== null || burstIndex !== null}
               title="Flip camera"
               aria-label="Switch front and rear camera"
-              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-9 md:h-9 flex items-center justify-center rounded-[4px] border border-white/[0.16] bg-[#141416]/85 text-[#F2F1ED] hover:border-[#FF4D00] hover:text-[#FF4D00] backdrop-blur-sm transition-colors cursor-pointer"
+              className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 md:w-9 md:h-9 flex items-center justify-center rounded-full border border-white/[0.09] bg-[rgba(22,22,24,0.92)] text-[#F4F3EF] hover:border-[#FF4D00] hover:text-[#FF4D00] transition-colors cursor-pointer"
             >
               <SwitchCamera size={16} strokeWidth={1.5} />
             </button>
@@ -558,7 +772,7 @@ export function Viewfinder({
                 disabled={countdown !== null || burstIndex !== null}
                 title="Retake strip"
                 aria-label="Retake partial strip"
-                className="min-h-[44px] md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-[4px] border border-white/[0.16] bg-[#141416]/90 text-[10px] font-mono tracking-[0.1em] uppercase text-[#F2F1ED] hover:border-[#FF4D00] hover:text-[#FF4D00] backdrop-blur-sm transition-colors cursor-pointer"
+                className="min-h-[44px] md:min-h-0 md:h-9 px-2.5 flex items-center justify-center gap-1 rounded-lg border border-white/[0.09] bg-[rgba(22,22,24,0.92)] text-[10px] font-mono tracking-[0.1em] uppercase text-[#F4F3EF] hover:border-[#FF4D00] hover:text-[#FF4D00] transition-colors cursor-pointer"
               >
                 <RotateCcw size={11} strokeWidth={1.5} />
                 <span>RETAKE</span>
@@ -610,7 +824,7 @@ export function Viewfinder({
 
         {/* Non-intrusive top-center toast pill */}
         {toastMessage && (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-[3px] bg-[#141416]/90 border border-white/[0.14] text-[9px] font-mono tracking-[0.14em] uppercase text-[#F2F1ED] backdrop-blur-sm z-40">
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-lg bg-[rgba(22,22,24,0.92)] border border-white/[0.09] text-[9px] font-mono tracking-[0.14em] uppercase text-[#F4F3EF] z-40">
             {toastMessage}
           </div>
         )}

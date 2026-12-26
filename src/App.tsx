@@ -26,7 +26,7 @@ import {
   type ExportArtifact,
 } from './engine/exportPipeline';
 import type { PhotographicFrameLayoutId } from './data/frames';
-import { loadImageFromFile, loadSamplePhoto, type LoadedSource } from './utils/samplePhoto';
+import { loadImageFromFile, type LoadedSource } from './utils/samplePhoto';
 import { soundEngine } from './audio/soundEngine';
 import { useFilterCollections } from './hooks/useFilterCollections';
 import { useDuoSession } from './lib/useDuoSession';
@@ -40,7 +40,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 export function App() {
-  const [sourceMode, setSourceMode] = useState<SourceMode>('upload');
+  const [sourceMode, setSourceMode] = useState<SourceMode>('camera');
   const [frameId, setFrameId] = useState<BoothFrameId>('full');
   const [soloPhotoFrameId, setSoloPhotoFrameId] = useState<string>('classic');
   const [soloCaption, setSoloCaption] = useState<string>('');
@@ -209,8 +209,6 @@ export function App() {
 
   // Upload / camera-captured sources (array of 1..4 photos; slot 0 is primary)
   const [sources, setSources] = useState<LoadedSource[]>([]);
-  // Bundled local sample portrait used strictly as default thumbnail preview before upload
-  const [sampleThumbSource, setSampleThumbSource] = useState<LoadedSource | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isComparing, setIsComparing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -229,6 +227,10 @@ export function App() {
   const [retakeSlotIndex, setRetakeSlotIndex] = useState<number | null>(null);
   const [showFlash, setShowFlash] = useState(false);
   const [ringLight, setRingLight] = useState(false);
+  const [alignEnabled, setAlignEnabled] = useState(false);
+  const [manualExposure, setManualExposure] = useState(0);
+  const [zoom, setZoom] = useState(1);
+  const hardwareZoomActiveRef = useRef(false);
 
   // Live thumbnail data URLs keyed by filter id
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
@@ -263,8 +265,18 @@ export function App() {
     frameOptions,
     isComparing,
     facingMode,
+    manualExposure,
+    zoom,
   });
-  liveStateRef.current = { activeFilter, controls, frameOptions, isComparing, facingMode };
+  liveStateRef.current = {
+    activeFilter,
+    controls,
+    frameOptions,
+    isComparing,
+    facingMode,
+    manualExposure,
+    zoom,
+  };
 
   // Initialize shared WebGL2 renderer once
   useEffect(() => {
@@ -396,7 +408,58 @@ export function App() {
 
   const handleFlipCamera = useCallback(() => {
     soundEngine.playTick();
+    setManualExposure(0);
+    setZoom(1);
+    hardwareZoomActiveRef.current = false;
     setFacingMode((prev) => (prev === 'user' ? 'environment' : 'user'));
+  }, []);
+
+  const handleToggleAlign = useCallback(async () => {
+    soundEngine.playTick();
+    if (!alignEnabled && typeof window !== 'undefined' && 'DeviceOrientationEvent' in window) {
+      const devOrientation = DeviceOrientationEvent as unknown as {
+        requestPermission?: () => Promise<'granted' | 'denied'>;
+      };
+      if (typeof devOrientation.requestPermission === 'function') {
+        try {
+          await devOrientation.requestPermission();
+        } catch {
+          // Proceed with Rule-of-Thirds grid even if orientation permission is denied
+        }
+      }
+    }
+    setAlignEnabled((prev) => !prev);
+  }, [alignEnabled]);
+
+  const handleZoomChange = useCallback((nextZoom: number) => {
+    const clamped = Math.max(1, Math.min(3, nextZoom));
+    setZoom(clamped);
+
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (track && typeof track.getCapabilities === 'function') {
+      try {
+        const caps = track.getCapabilities() as MediaTrackCapabilities & {
+          zoom?: { min: number; max: number };
+        };
+        if (caps.zoom && typeof track.applyConstraints === 'function') {
+          const hwZoom = Math.max(caps.zoom.min, Math.min(caps.zoom.max, clamped));
+          track
+            .applyConstraints({
+              advanced: [{ zoom: hwZoom } as MediaTrackConstraintSet],
+            })
+            .then(() => {
+              hardwareZoomActiveRef.current = true;
+            })
+            .catch(() => {
+              hardwareZoomActiveRef.current = false;
+            });
+          return;
+        }
+      } catch {
+        // Fall back to shader zoom
+      }
+    }
+    hardwareZoomActiveRef.current = false;
   }, []);
 
   const handleShuffle = useCallback(() => {
@@ -565,12 +628,6 @@ export function App() {
     return () => window.removeEventListener('paste', onPaste);
   }, [frameId, activeSlotIndex, showToast]);
 
-  const handleLoadSample = useCallback(async () => {
-    soundEngine.playTick();
-    const sample = await loadSamplePhoto();
-    setSources([sample]);
-  }, []);
-
   // Render preview in Upload mode whenever source/filter/controls/frame change
   useEffect(() => {
     if (sourceMode !== 'upload') return;
@@ -604,18 +661,7 @@ export function App() {
     frameDef.render(ctx, processed, frameOptions, PREVIEW_MAX_DIM);
   }, [sourceMode, sources, activeFilter, controls, frameId, frameOptions, isComparing]);
 
-  // Preload local sample portrait once for default filter rail thumbnails
-  useEffect(() => {
-    let active = true;
-    loadSamplePhoto().then((loaded) => {
-      if (active) setSampleThumbSource(loaded);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const thumbSource = sources[0] ?? sampleThumbSource;
+  const thumbSource = sources[0] ?? null;
   const thumbSourceEl = thumbSource?.element ?? null;
 
   // Generate live mini thumbnails for the active tab using user photo or default sample portrait
@@ -784,11 +830,22 @@ export function App() {
     };
   }, [sourceMode, facingMode, cameraRetryKey]);
 
-  // Live 30–60fps WebGL2 camera render loop (smart mirroring: front only)
+  // Live 30–60fps WebGL2 camera render loop (paused when modal is open or tab is hidden)
   useEffect(() => {
-    if (sourceMode !== 'camera' || !cameraReady) return;
+    if (sourceMode !== 'camera' || !cameraReady || ejectArtifact !== null) return;
+
+    const getLiveMaxDim = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const viewportMax = Math.max(window.innerWidth || 720, window.innerHeight || 720);
+      return Math.min(PREVIEW_MAX_DIM, Math.max(480, Math.round(viewportMax * dpr)));
+    };
 
     const tick = () => {
+      if (document.hidden) {
+        rafRef.current = null;
+        return;
+      }
+
       const video = videoRef.current;
       const renderer = rendererRef.current;
       const previewCanvas = previewCanvasRef.current;
@@ -805,6 +862,8 @@ export function App() {
             frameOptions: fo,
             isComparing: cmp,
             facingMode: fm,
+            manualExposure: ev,
+            zoom: z,
           } = liveStateRef.current;
 
           const frameCanvas = document.createElement('canvas');
@@ -826,9 +885,11 @@ export function App() {
             c,
             fo,
             {
-              maxDimension: PREVIEW_MAX_DIM,
+              maxDimension: getLiveMaxDim(),
               time: timeRef.current,
               bypassFilter: cmp,
+              manualExposure: ev,
+              zoom: hardwareZoomActiveRef.current ? 1 : z,
             }
           );
 
@@ -840,13 +901,29 @@ export function App() {
       rafRef.current = requestAnimationFrame(tick);
     };
 
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (rafRef.current) {
+          cancelAnimationFrame(rafRef.current);
+          rafRef.current = null;
+        }
+      } else if (!rafRef.current) {
+        rafRef.current = requestAnimationFrame(tick);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
     rafRef.current = requestAnimationFrame(tick);
     return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
     };
-  }, [sourceMode, cameraReady]);
+  }, [sourceMode, cameraReady, ejectArtifact]);
 
-  // Capture a single raw frame from the active webcam (mirror front camera only)
+  // Capture a single raw frame from the active webcam (mirror front camera + apply active zoom crop)
   const captureRawVideoFrame = useCallback((): LoadedSource | null => {
     const video = videoRef.current;
     if (!video || video.readyState < 2) return null;
@@ -856,11 +933,17 @@ export function App() {
     canvas.width = vw;
     canvas.height = vh;
     const ctx = canvas.getContext('2d')!;
+    const activeZoom = hardwareZoomActiveRef.current ? 1 : Math.max(1, liveStateRef.current.zoom);
+    const cropW = vw / activeZoom;
+    const cropH = vh / activeZoom;
+    const sx = (vw - cropW) * 0.5;
+    const sy = (vh - cropH) * 0.5;
+
     if (liveStateRef.current.facingMode === 'user') {
       ctx.translate(vw, 0);
       ctx.scale(-1, 1);
     }
-    ctx.drawImage(video, 0, 0, vw, vh);
+    ctx.drawImage(video, sx, sy, cropW, cropH, 0, 0, vw, vh);
     return { element: canvas, width: vw, height: vh };
   }, []);
 
@@ -1164,6 +1247,9 @@ export function App() {
     setRetakeSlotIndex(null);
     setSoloPhotoFrameId('classic');
     setSoloCaption('');
+    setManualExposure(0);
+    setZoom(1);
+    hardwareZoomActiveRef.current = false;
     processedPrintCanvasesRef.current = [];
     if (sourceMode === 'upload') {
       setSources([]);
@@ -1202,7 +1288,7 @@ export function App() {
         : sources.length > 0;
 
   return (
-    <div className="h-[100dvh] w-full bg-[#0B0B0C] darkroom-grain text-[#F2F1ED] flex flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+    <div className="h-[100dvh] w-full bg-[#0E0E10] darkroom-grain text-[#F4F3EF] flex flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <TopBar
         sourceMode={sourceMode}
         onSourceModeChange={(m) => {
@@ -1220,6 +1306,8 @@ export function App() {
         onFrameChange={handleFrameChange}
         soundEnabled={soundEnabled}
         onToggleSound={() => setSoundEnabled((prev) => !prev)}
+        alignEnabled={alignEnabled}
+        onToggleAlign={handleToggleAlign}
         onShuffle={handleShuffle}
         onSave={handleSave}
         canSave={canSave}
@@ -1270,10 +1358,14 @@ export function App() {
           isDragging={isDragging}
           onDragStateChange={setIsDragging}
           onFileSelected={handleFileSelected}
-          onLoadSample={handleLoadSample}
           isComparing={isComparing}
           onCompareChange={setIsComparing}
           isPrinting={isPrinting}
+          alignEnabled={alignEnabled}
+          manualExposure={manualExposure}
+          onManualExposureChange={setManualExposure}
+          zoom={zoom}
+          onZoomChange={handleZoomChange}
           cameraReady={cameraReady}
           cameraError={cameraError}
           onRetryCamera={() => setCameraRetryKey((k) => k + 1)}

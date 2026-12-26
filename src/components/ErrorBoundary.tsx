@@ -37,8 +37,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
 
     return (
-      <div className="h-[100dvh] w-full bg-[#0B0B0C] text-[#F2F1ED] flex items-center justify-center p-4 font-mono select-none">
-        <div className="w-full max-w-sm bg-[#141416] border border-white/[0.1] rounded-[4px] p-5 space-y-4 shadow-[0_24px_60px_rgba(0,0,0,0.8)]">
+      <div className="h-[100dvh] w-full bg-[#0E0E10] text-[#F4F3EF] flex items-center justify-center p-4 font-mono select-none">
+        <div className="w-full max-w-sm bg-[#161618] border border-white/[0.09] rounded-lg p-5 space-y-4 shadow-[0_24px_60px_rgba(0,0,0,0.8)]">
           <div className="flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00]" />
             <span className="text-[11px] font-semibold tracking-[0.16em] uppercase text-[#F2F1ED]">
@@ -59,7 +59,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           <button
             type="button"
             onClick={this.handleReload}
-            className="w-full h-10 flex items-center justify-center gap-2 rounded-[4px] bg-[#FF4D00] text-[#0B0B0C] text-[10px] font-semibold tracking-[0.14em] uppercase hover:bg-[#F2F1ED] transition-colors cursor-pointer"
+            className="w-full h-10 flex items-center justify-center gap-2 rounded-lg bg-[#FF4D00] text-[#0E0E10] text-[10px] font-semibold tracking-[0.14em] uppercase hover:bg-[#F4F3EF] transition-colors cursor-pointer"
           >
             <RotateCcw size={13} strokeWidth={1.75} />
             <span>RELOAD BOOTH</span>

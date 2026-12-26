@@ -1,4 +1,4 @@
-const CACHE_NAME = 'booth-v7';
+const CACHE_NAME = 'booth-v8';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -7,7 +7,6 @@ const PRECACHE_URLS = [
   '/favicon.svg?v=2',
   '/icon-192.png',
   '/icon-512.png',
-  '/sample-portrait.jpg',
 ];
 
 self.addEventListener('install', (event) => {

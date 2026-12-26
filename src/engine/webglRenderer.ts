@@ -155,6 +155,7 @@ export class BoothWebGLRenderer {
       'uSkinProtect', 'uSkinSmooth',
       'uGrainAmount', 'uGrainSize', 'uGrainColor',
       'uSpecial', 'uSpecialParam', 'uSpecialParam2', 'uStage',
+      'uManualExposure', 'uZoom',
     ];
     for (const u of mainUniforms) {
       this.mainLocs[u] = gl.getUniformLocation(this.mainProg, u);
@@ -247,7 +248,9 @@ export class BoothWebGLRenderer {
     height: number,
     time: number,
     stage: number,
-    passthrough: boolean
+    passthrough: boolean,
+    manualExposure = 0,
+    zoom = 1
   ): void {
     const gl = this.gl;
     const L = this.mainLocs;
@@ -331,6 +334,8 @@ export class BoothWebGLRenderer {
     gl.uniform1f(L.uSpecialParam, params.specialParam ?? 0.5);
     gl.uniform1f(L.uSpecialParam2, params.specialParam2 ?? 0.5);
     gl.uniform1i(L.uStage, stage);
+    gl.uniform1f(L.uManualExposure, manualExposure);
+    gl.uniform1f(L.uZoom, Math.max(1, zoom));
   }
 
   public render(
@@ -340,7 +345,9 @@ export class BoothWebGLRenderer {
     params: FilterParams,
     controls: UserControls,
     time = 0,
-    bypassFilter = false
+    bypassFilter = false,
+    manualExposure = 0,
+    zoom = 1
   ): void {
     const gl = this.gl;
     const w = Math.max(1, Math.round(width));
@@ -364,7 +371,7 @@ export class BoothWebGLRenderer {
     if (isRawPassthrough) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, w, h);
-      this.bindMainUniforms(params, controls, w, h, time, 1, true);
+      this.bindMainUniforms(params, controls, w, h, time, 1, true, manualExposure, zoom);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       return;
     }
@@ -382,7 +389,7 @@ export class BoothWebGLRenderer {
       // Pass 1: Filtered base image -> Linear RGBA16F baseTarget
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.baseTarget!.fbo);
       gl.viewport(0, 0, w, h);
-      this.bindMainUniforms(params, controls, w, h, time, 0, false);
+      this.bindMainUniforms(params, controls, w, h, time, 0, false, manualExposure, zoom);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
       // Pass 2: Bright-Pass Light-Source Isolation -> kawase0 (1/2 res)
@@ -435,7 +442,7 @@ export class BoothWebGLRenderer {
     // Pass 4: Final Adaptive Grade, Skin Protection & Filmic Composite
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, w, h);
-    this.bindMainUniforms(params, controls, w, h, time, 1, false);
+    this.bindMainUniforms(params, controls, w, h, time, 1, false, manualExposure, zoom);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 

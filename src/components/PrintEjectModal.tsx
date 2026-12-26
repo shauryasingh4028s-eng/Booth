@@ -649,7 +649,7 @@ export function PrintEjectModal({
       aria-modal="true"
       aria-label="Developed print preview"
       onClick={onClose}
-      className="fixed inset-0 bg-[#0B0B0C]/92 backdrop-blur-md z-50 flex flex-col items-center justify-between py-3 md:py-5 px-3 md:px-4 select-none overflow-hidden pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+      className="fixed inset-0 bg-[rgba(14,14,16,0.94)] z-50 flex flex-col items-center justify-between py-3 md:py-5 px-3 md:px-4 select-none overflow-hidden pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
     >
       {/* Mobile-only Top Bar (2 items max: RETAKE on left, GIF on right if 4 frames) */}
       <div
@@ -671,7 +671,7 @@ export function PrintEjectModal({
               setSelectedStickerUid(null);
               onRetake();
             }}
-            className="h-9 px-3 flex items-center gap-1.5 rounded-[4px] bg-[#141416] border border-white/[0.12] text-[#F2F1ED] text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer"
+            className="h-9 px-3 flex items-center gap-1.5 rounded-lg bg-[#202024] border border-white/[0.09] text-[#F4F3EF] text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer"
           >
             <RotateCcw size={12} strokeWidth={1.5} />
             <span>RETAKE</span>
@@ -691,10 +691,10 @@ export function PrintEjectModal({
             type="button"
             onClick={handleGifClick}
             disabled={gifEncoding}
-            className={`h-9 px-3 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer ${
+            className={`h-9 px-3 flex items-center gap-1.5 rounded-lg border text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer ${
               gifEncoding
                 ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#FF4D00]'
-                : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED]'
+                : 'border-white/[0.09] bg-[#202024] text-[#F4F3EF]'
             }`}
           >
             <Film size={12} strokeWidth={1.5} />
@@ -1062,7 +1062,7 @@ export function PrintEjectModal({
             <button
               type="button"
               onClick={handleMobileSaveToPhotos}
-              className="flex-1 h-11 px-4 flex items-center justify-center gap-2 rounded-[4px] bg-[#FF4D00] text-[#0B0B0C] text-[11px] font-mono font-semibold tracking-[0.12em] uppercase cursor-pointer"
+              className="flex-1 h-11 px-4 flex items-center justify-center gap-2 rounded-lg bg-[#FF4D00] text-[#0E0E10] text-[11px] font-mono font-semibold tracking-[0.12em] uppercase cursor-pointer"
             >
               {saveStatus === 'saved' ? (
                 <>
@@ -1080,7 +1080,7 @@ export function PrintEjectModal({
             <button
               type="button"
               onClick={handleMobileSecondaryExport}
-              className="h-11 px-4 flex items-center justify-center gap-1.5 rounded-[4px] bg-[#141416] border border-white/[0.14] text-[#F2F1ED] text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer"
+              className="h-11 px-4 flex items-center justify-center gap-1.5 rounded-lg bg-[#202024] border border-white/[0.09] text-[#F4F3EF] text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer"
             >
               {isIosDevice() ? (
                 <>
