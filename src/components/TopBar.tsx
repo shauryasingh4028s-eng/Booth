@@ -167,7 +167,64 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <div className="shrink-0 w-full bg-[#141416] border-b border-white/[0.08] select-none z-20 machined-surface">
-      <header className="h-12 w-full px-3 sm:px-4 flex items-center justify-between gap-2">
+      {/* Mobile-only minimal single-row Top Bar (< 768px) */}
+      <header className="md:hidden h-12 w-full px-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00] shrink-0" />
+            <span className="text-[13px] font-semibold tracking-[0.2em] text-[#F2F1ED] uppercase">
+              BOOTH
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              onSourceModeChange(sourceMode === 'duo' ? 'camera' : 'duo')
+            }
+            className={`h-7 px-2.5 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono font-medium tracking-[0.12em] uppercase transition-colors cursor-pointer ${
+              sourceMode === 'duo'
+                ? 'bg-[#FF4D00] text-[#0B0B0C] border-[#FF4D00]'
+                : 'bg-[#0B0B0C] text-[#F2F1ED] border-[#FF4D00]/45 hover:border-[#FF4D00]'
+            }`}
+          >
+            <Users
+              size={12}
+              strokeWidth={1.5}
+              className={sourceMode === 'duo' ? 'text-[#0B0B0C]' : 'text-[#FF4D00]'}
+            />
+            <span>DUO</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleSound}
+            title={soundEnabled ? 'Mute SFX' : 'Enable SFX'}
+            aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+            className="w-8 h-8 flex items-center justify-center rounded-[4px] border border-white/[0.08] text-[#7A7A82] hover:text-[#F2F1ED] transition-colors cursor-pointer"
+          >
+            {soundEnabled ? (
+              <Volume2 size={14} strokeWidth={1.5} />
+            ) : (
+              <VolumeX size={14} strokeWidth={1.5} />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenTutorial}
+            title="How to use BOOTH"
+            aria-label="Open quick guide"
+            className="w-8 h-8 flex items-center justify-center rounded-[4px] border border-white/[0.08] text-[#7A7A82] hover:text-[#F2F1ED] transition-colors cursor-pointer"
+          >
+            <HelpCircle size={14} strokeWidth={1.5} />
+          </button>
+        </div>
+      </header>
+
+      {/* Desktop Top Bar (>= 768px) */}
+      <header className="hidden md:flex h-12 w-full px-4 items-center justify-between gap-2">
         {/* Left: Wordmark + Static Hardware Indicator */}
         <div className="flex items-center gap-2 shrink-0">
           <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00] shrink-0" />
@@ -300,55 +357,7 @@ export function TopBar({
         </div>
       </header>
 
-      {/* Mobile-only compact horizontally scrollable frame selector strip */}
-      <div className="md:hidden w-full border-t border-white/[0.06] px-3 py-1.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar overscroll-x-contain">
-        <div
-          className="flex items-center gap-1 shrink-0"
-          role="group"
-          aria-label="Output frame"
-        >
-          {BOOTH_FRAMES.map((frame) => {
-            const active = frameId === frame.id;
-            return (
-              <button
-                key={frame.id}
-                type="button"
-                onClick={() => onFrameChange(frame.id)}
-                className={`px-2.5 py-1 text-[10px] font-mono font-medium tracking-[0.1em] uppercase rounded-[3px] border transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-[#F2F1ED] text-[#0B0B0C] border-[#F2F1ED]'
-                    : 'bg-[#0B0B0C] text-[#7A7A82] border-white/[0.08]'
-                }`}
-              >
-                {frame.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={onShuffle}
-            aria-label="Shuffle random filter"
-            className="w-7 h-7 flex items-center justify-center rounded-[3px] border border-white/[0.08] bg-[#0B0B0C] text-[#7A7A82]"
-          >
-            <Shuffle size={12} strokeWidth={1.5} />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleSound}
-            aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
-            className="w-7 h-7 flex items-center justify-center rounded-[3px] border border-white/[0.08] bg-[#0B0B0C] text-[#7A7A82]"
-          >
-            {soundEnabled ? (
-              <Volume2 size={12} strokeWidth={1.5} />
-            ) : (
-              <VolumeX size={12} strokeWidth={1.5} />
-            )}
-          </button>
-        </div>
-      </div>
+      {/* Desktop-only end */}
     </div>
   );
 }

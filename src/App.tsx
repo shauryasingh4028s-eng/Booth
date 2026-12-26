@@ -228,6 +228,7 @@ export function App() {
   const [manualBurstShots, setManualBurstShots] = useState<LoadedSource[]>([]);
   const [retakeSlotIndex, setRetakeSlotIndex] = useState<number | null>(null);
   const [showFlash, setShowFlash] = useState(false);
+  const [ringLight, setRingLight] = useState(false);
 
   // Live thumbnail data URLs keyed by filter id
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
@@ -1126,10 +1127,14 @@ export function App() {
 
   const handleDownloadArtifact = useCallback(
     (overrideArtifact?: ExportArtifact) => {
-      const target = overrideArtifact ?? ejectArtifact;
-      if (!target) return;
-      soundEngine.playTick();
-      downloadOrShareArtifact(target);
+      try {
+        const target = overrideArtifact ?? ejectArtifact;
+        if (!target) return;
+        soundEngine.playTick();
+        void downloadOrShareArtifact(target);
+      } catch (err) {
+        console.error('handleDownloadArtifact failed:', err);
+      }
     },
     [ejectArtifact]
   );
@@ -1285,6 +1290,7 @@ export function App() {
           retakeSlotIndex={retakeSlotIndex}
           showFlash={showFlash}
           onShutter={handleShutter}
+          ringLight={ringLight}
           toastMessage={toastMessage}
           slotCount={sources.length}
           activeSlotIndex={activeSlotIndex}
@@ -1327,6 +1333,38 @@ export function App() {
         isFavorite={isFavorite}
         onToggleFavorite={handleToggleFavorite}
         onClearRecent={handleClearRecent}
+        sourceMode={sourceMode}
+        onFrameChange={handleFrameChange}
+        onShuffle={handleShuffle}
+        onFilesSelected={(files) => {
+          setSourceMode('upload');
+          handleFileSelected(files);
+        }}
+        onShutter={() => {
+          if (sourceMode === 'upload') {
+            soundEngine.playTick();
+            setSourceMode('camera');
+            return;
+          }
+          void handleShutter();
+        }}
+        shutterDisabled={!cameraReady || countdown !== null || burstIndex !== null}
+        manualShotCount={manualBurstShots.length}
+        onDiscardStrip={() => {
+          soundEngine.playRetake();
+          objectUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+          objectUrlsRef.current = [];
+          setSources([]);
+          setManualBurstShots([]);
+        }}
+        onFlipCamera={handleFlipCamera}
+        ringLight={ringLight}
+        onToggleRingLight={() => {
+          soundEngine.playTick();
+          setRingLight((prev) => !prev);
+        }}
+        hasPhoto={sources.length > 0}
+        onSave={handleSave}
       />
       <PrintEjectModal
         artifact={ejectArtifact}

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { type ExportArtifact } from '../engine/exportPipeline';
 import { shareOrCopyBlob } from '../utils/share';
+import { downloadBlob, isIosDevice, savePrintToGallery, canvasToPngBlob } from '../utils/savePrint';
 import {
   CaptionTray,
   drawPrintCaptionToContext,
@@ -161,7 +162,10 @@ export function PrintEjectModal({
   const [stickers, setStickers] = useState<PlacedSticker[]>([]);
   const [selectedStickerUid, setSelectedStickerUid] = useState<string | null>(null);
   const [shareStatus, setShareStatus] = useState<'idle' | 'copied' | 'saved'>('idle');
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saved' | 'error'>('idle');
   const [gifEncoding, setGifEncoding] = useState(false);
+  const [compositedPreviewUrl, setCompositedPreviewUrl] = useState<string | null>(null);
+  const compositedUrlRef = useRef<string | null>(null);
 
   const tiltPaused = inkMode || stickerMode || frameMode || captionFocused;
 
@@ -179,6 +183,7 @@ export function PrintEjectModal({
       setStickers(initialStickers ?? []);
       setSelectedStickerUid(null);
       setShareStatus('idle');
+      setSaveStatus('idle');
       setGifEncoding(false);
     } else if (!isOpen) {
       setInkMode(false);
@@ -190,6 +195,7 @@ export function PrintEjectModal({
       setCaptionFocused(false);
       setSelectedStickerUid(null);
       setShareStatus('idle');
+      setSaveStatus('idle');
       setGifEncoding(false);
     }
     wasOpenRef.current = isOpen;
@@ -299,6 +305,126 @@ export function PrintEjectModal({
     }
   }, [tiltPaused]);
 
+  const buildCompositedArtifact = useCallback(async (): Promise<ExportArtifact | null> => {
+    if (!artifact) return null;
+    const stampText = getDateStampText(dateStampMode);
+    const trimmedCaption = captionLayout ? caption.trim().toUpperCase() : '';
+    if (strokes.length === 0 && stickers.length === 0 && !stampText && !trimmedCaption) {
+      return artifact;
+    }
+
+    try {
+      // Composite CAPTION underneath DRAW strokes & vector STICKERS, then DATE stamp
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('Failed to load print for composite'));
+        img.src = artifact.objectUrl;
+      });
+
+      const out = document.createElement('canvas');
+      out.width = Math.max(1, artifact.width || img.naturalWidth || 1);
+      out.height = Math.max(1, artifact.height || img.naturalHeight || 1);
+      const ctx = out.getContext('2d');
+      if (!ctx) return artifact;
+
+      ctx.drawImage(img, 0, 0, out.width, out.height);
+      if (trimmedCaption && captionLayout) {
+        drawPrintCaptionToContext(
+          ctx,
+          trimmedCaption,
+          out.width,
+          out.height,
+          captionLayout,
+          captionTone
+        );
+      }
+      if (strokes.length > 0) {
+        drawStrokesToContext(ctx, strokes, out.width, out.height);
+      }
+      if (stickers.length > 0) {
+        await drawStickersToContext(ctx, stickers, out.width, out.height);
+      }
+      if (stampText) {
+        ctx.save();
+        const fontSize = Math.max(12, Math.round(out.width * 0.026));
+        const padX = Math.round(out.width * 0.038);
+        const padY = Math.round(
+          out.height * (trimmedCaption && captionLayout === '4-cut' ? 0.016 : 0.038)
+        );
+        ctx.font = `600 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'bottom';
+        ctx.shadowColor = 'rgba(255, 90, 0, 0.65)';
+        ctx.shadowBlur = Math.max(6, Math.round(fontSize * 0.42));
+        ctx.fillStyle = '#FF6B1A';
+        ctx.fillText(stampText, out.width - padX, out.height - padY);
+        ctx.restore();
+      }
+
+      const blob = await canvasToPngBlob(out);
+      if (!blob) return artifact;
+
+      return {
+        ...artifact,
+        blob,
+        objectUrl: artifact.objectUrl,
+      };
+    } catch (err) {
+      console.error('buildCompositedArtifact failed:', err);
+      return artifact;
+    }
+  }, [artifact, dateStampMode, captionLayout, caption, captionTone, strokes, stickers]);
+
+  // Keep a live composited Object URL for mobile long-press "Save Image" parity
+  useEffect(() => {
+    if (!artifact) {
+      if (compositedUrlRef.current) {
+        URL.revokeObjectURL(compositedUrlRef.current);
+        compositedUrlRef.current = null;
+      }
+      setCompositedPreviewUrl(null);
+      return;
+    }
+
+    const hasEdits =
+      strokes.length > 0 ||
+      stickers.length > 0 ||
+      (dateStampMode !== 'off' && dateStampMode !== 'meta') ||
+      (Boolean(captionLayout) && caption.trim().length > 0);
+
+    if (!hasEdits) {
+      if (compositedUrlRef.current) {
+        URL.revokeObjectURL(compositedUrlRef.current);
+        compositedUrlRef.current = null;
+      }
+      setCompositedPreviewUrl(null);
+      return;
+    }
+
+    let cancelled = false;
+    const id = window.setTimeout(async () => {
+      try {
+        const res = await buildCompositedArtifact();
+        if (cancelled || !res?.blob) return;
+        const url = URL.createObjectURL(res.blob);
+        if (compositedUrlRef.current) {
+          URL.revokeObjectURL(compositedUrlRef.current);
+        }
+        compositedUrlRef.current = url;
+        setCompositedPreviewUrl(url);
+      } catch {
+        // ignore preview composite errors
+      }
+    }, 160);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(id);
+    };
+  }, [artifact, strokes, stickers, dateStampMode, caption, captionLayout, buildCompositedArtifact]);
+
   if (!artifact) return null;
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -397,89 +523,106 @@ export function PrintEjectModal({
     setStrokes((prev) => [...prev, stroke]);
   };
 
-  const buildCompositedArtifact = async (): Promise<ExportArtifact> => {
-    const stampText = getDateStampText(dateStampMode);
-    const trimmedCaption = captionLayout ? caption.trim().toUpperCase() : '';
-    if (strokes.length === 0 && stickers.length === 0 && !stampText && !trimmedCaption) {
-      return artifact;
-    }
-
-    // Composite CAPTION underneath DRAW strokes & vector STICKERS, then DATE stamp
-    const img = new Image();
-    img.src = artifact.objectUrl;
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(new Error('Failed to load print for composite'));
-    });
-
-    const out = document.createElement('canvas');
-    out.width = artifact.width;
-    out.height = artifact.height;
-    const ctx = out.getContext('2d');
-    if (!ctx) return artifact;
-
-    ctx.drawImage(img, 0, 0, out.width, out.height);
-    if (trimmedCaption && captionLayout) {
-      drawPrintCaptionToContext(
-        ctx,
-        trimmedCaption,
-        out.width,
-        out.height,
-        captionLayout,
-        captionTone
-      );
-    }
-    if (strokes.length > 0) {
-      drawStrokesToContext(ctx, strokes, out.width, out.height);
-    }
-    if (stickers.length > 0) {
-      await drawStickersToContext(ctx, stickers, out.width, out.height);
-    }
-    if (stampText) {
-      ctx.save();
-      const fontSize = Math.max(12, Math.round(out.width * 0.026));
-      const padX = Math.round(out.width * 0.038);
-      const padY = Math.round(
-        out.height * (trimmedCaption && captionLayout === '4-cut' ? 0.016 : 0.038)
-      );
-      ctx.font = `600 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'bottom';
-      ctx.shadowColor = 'rgba(255, 90, 0, 0.65)';
-      ctx.shadowBlur = Math.max(6, Math.round(fontSize * 0.42));
-      ctx.fillStyle = '#FF6B1A';
-      ctx.fillText(stampText, out.width - padX, out.height - padY);
-      ctx.restore();
-    }
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      out.toBlob((b) => resolve(b), 'image/png')
-    );
-    if (!blob) return artifact;
-
-    return {
-      ...artifact,
-      blob,
-      objectUrl: artifact.objectUrl,
-    };
+  const showSaveFeedback = (status: 'saved' | 'error') => {
+    setSaveStatus(status);
+    window.setTimeout(() => setSaveStatus('idle'), status === 'error' ? 2800 : 1500);
   };
 
   const handleDownloadClick = async () => {
-    const composited = await buildCompositedArtifact();
-    onDownload(composited);
+    try {
+      const composited = await buildCompositedArtifact();
+      if (!composited) {
+        showSaveFeedback('error');
+        return;
+      }
+      onDownload(composited);
+      showSaveFeedback('saved');
+    } catch (err) {
+      console.error('Desktop SAVE failed:', err);
+      showSaveFeedback('error');
+    }
+  };
+
+  const handleMobileSaveToPhotos = async () => {
+    soundEngine.playTick();
+    onToolInteract?.();
+    try {
+      const composited = await buildCompositedArtifact();
+      if (!composited?.blob) {
+        showSaveFeedback('error');
+        return;
+      }
+      const res = await savePrintToGallery(
+        composited.blob,
+        composited.filename || `booth-print-${Date.now()}.png`
+      );
+      if (res === 'failed') {
+        showSaveFeedback('error');
+      } else if (res !== 'aborted') {
+        showSaveFeedback('saved');
+      }
+    } catch (err) {
+      console.error('Mobile SAVE TO PHOTOS failed:', err);
+      showSaveFeedback('error');
+    }
+  };
+
+  const handleMobileSecondaryExport = async () => {
+    soundEngine.playTick();
+    onToolInteract?.();
+    try {
+      const composited = await buildCompositedArtifact();
+      if (!composited?.blob) {
+        showSaveFeedback('error');
+        return;
+      }
+      if (isIosDevice()) {
+        downloadBlob(
+          composited.blob,
+          composited.filename || `booth-print-${Date.now()}.png`
+        );
+        showSaveFeedback('saved');
+        return;
+      }
+      const res = await shareOrCopyBlob(
+        composited.blob,
+        composited.filename || 'booth-print.png',
+        'image/png'
+      );
+      if (res === 'copied' || res === 'saved') {
+        setShareStatus(res);
+        setTimeout(() => setShareStatus('idle'), 1800);
+      } else if (res === 'failed') {
+        showSaveFeedback('error');
+      }
+    } catch (err) {
+      console.error('Mobile secondary export failed:', err);
+      showSaveFeedback('error');
+    }
   };
 
   const handleShareClick = async () => {
     soundEngine.playTick();
-    const composited = await buildCompositedArtifact();
-    const res = await shareOrCopyBlob(
-      composited.blob,
-      composited.filename || 'booth-print.png',
-      'image/png'
-    );
-    if (res === 'copied' || res === 'saved') {
-      setShareStatus(res);
-      setTimeout(() => setShareStatus('idle'), 1800);
+    try {
+      const composited = await buildCompositedArtifact();
+      if (!composited?.blob) {
+        showSaveFeedback('error');
+        return;
+      }
+      const res = await shareOrCopyBlob(
+        composited.blob,
+        composited.filename || 'booth-print.png',
+        'image/png'
+      );
+      if (res === 'copied' || res === 'saved') {
+        setShareStatus(res);
+        setTimeout(() => setShareStatus('idle'), 1800);
+      } else if (res === 'failed') {
+        showSaveFeedback('error');
+      }
+    } catch (err) {
+      console.error('SHARE failed:', err);
+      showSaveFeedback('error');
     }
   };
 
@@ -494,6 +637,7 @@ export function PrintEjectModal({
       }
     } catch (err) {
       console.error('GIF export failed:', err);
+      showSaveFeedback('error');
     } finally {
       setGifEncoding(false);
     }
@@ -505,10 +649,70 @@ export function PrintEjectModal({
       aria-modal="true"
       aria-label="Developed print preview"
       onClick={onClose}
-      className="fixed inset-0 bg-[#0B0B0C]/90 backdrop-blur-md z-50 flex flex-col items-center justify-between py-5 px-4 select-none overflow-hidden"
+      className="fixed inset-0 bg-[#0B0B0C]/92 backdrop-blur-md z-50 flex flex-col items-center justify-between py-3 md:py-5 px-3 md:px-4 select-none overflow-hidden pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
     >
-      {/* Top minimal spec readout */}
-      <div className="pointer-events-none text-[10px] font-mono tracking-[0.14em] uppercase text-[#7A7A82]">
+      {/* Mobile-only Top Bar (2 items max: RETAKE on left, GIF on right if 4 frames) */}
+      <div
+        className="md:hidden w-full flex items-center justify-between gap-2 shrink-0"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {onRetake ? (
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playRetake();
+              setInkMode(false);
+              setStickerMode(false);
+              setFrameMode(false);
+              setCaptionMode(false);
+              setCaptionFocused(false);
+              setStrokes([]);
+              setStickers([]);
+              setSelectedStickerUid(null);
+              onRetake();
+            }}
+            className="h-9 px-3 flex items-center gap-1.5 rounded-[4px] bg-[#141416] border border-white/[0.12] text-[#F2F1ED] text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer"
+          >
+            <RotateCcw size={12} strokeWidth={1.5} />
+            <span>RETAKE</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-9 px-3 rounded-[4px] bg-[#141416] border border-white/[0.12] text-[#F2F1ED] text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer"
+          >
+            CLOSE
+          </button>
+        )}
+
+        {canExportGif && onExportGif ? (
+          <button
+            type="button"
+            onClick={handleGifClick}
+            disabled={gifEncoding}
+            className={`h-9 px-3 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer ${
+              gifEncoding
+                ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#FF4D00]'
+                : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED]'
+            }`}
+          >
+            <Film size={12} strokeWidth={1.5} />
+            <span>{gifEncoding ? 'ENCODING...' : 'GIF'}</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-9 px-3 rounded-[4px] bg-[#141416] border border-white/[0.12] text-[#7A7A82] text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer"
+          >
+            DONE
+          </button>
+        )}
+      </div>
+
+      {/* Desktop Top minimal spec readout */}
+      <div className="hidden md:block pointer-events-none text-[10px] font-mono tracking-[0.14em] uppercase text-[#7A7A82]">
         {inkMode
           ? 'DRAW MODE // DRAW ON PRINT'
           : stickerMode
@@ -546,11 +750,12 @@ export function PrintEjectModal({
           >
             <img
               ref={imgRef}
-              src={artifact.objectUrl}
+              src={!inkMode && !stickerMode ? (compositedPreviewUrl ?? artifact.objectUrl) : artifact.objectUrl}
               alt="Developed Booth print"
               draggable={false}
               onLoad={() => redrawInkCanvas()}
-              className="block max-h-[62dvh] max-w-[86vw] sm:max-w-[70vw] w-auto h-auto object-contain"
+              style={{ WebkitTouchCallout: 'default' }}
+              className="block max-h-[54dvh] md:max-h-[62dvh] max-w-[86vw] sm:max-w-[70vw] w-auto h-auto object-contain"
             />
 
             {/* Live CAPTION preview overlay (underneath DRAW strokes & STICKERS) */}
@@ -625,9 +830,26 @@ export function PrintEjectModal({
         </div>
       </div>
 
-      {/* Bottom Pen / Sticker Tray + Minimal Action Bar + Console Printer Slot */}
+      {/* Mobile subtle long-press / status hint */}
+      <p
+        className={`md:hidden pointer-events-none text-[9px] font-mono tracking-[0.14em] uppercase -mt-1 mb-1 ${
+          saveStatus === 'error'
+            ? 'text-[#FF4D00]'
+            : saveStatus === 'saved'
+              ? 'text-[#F2F1ED]'
+              : 'text-[#7A7A82]'
+        }`}
+      >
+        {saveStatus === 'error'
+          ? 'SAVE FAILED — TRY LONG-PRESS'
+          : saveStatus === 'saved'
+            ? 'SAVED'
+            : 'TAP SAVE OR LONG-PRESS PRINT'}
+      </p>
+
+      {/* Bottom Pen / Sticker Tray + Action Bar */}
       <div
-        className="w-full flex flex-col items-center gap-3 shrink-0"
+        className="w-full flex flex-col items-center gap-2.5 md:gap-3 shrink-0"
         onClick={(e) => e.stopPropagation()}
       >
         {captionMode && captionLayout && onCaptionChange && (
@@ -725,10 +947,165 @@ export function PrintEjectModal({
           </div>
         )}
 
+        {/* Mobile-only 2-Row Darkroom Dock (< 768px) */}
         <div
           data-tour="print-tools"
           onClick={() => onToolInteract?.()}
-          className="flex items-center gap-2 flex-wrap justify-center"
+          className="md:hidden w-full flex flex-col gap-2"
+        >
+          {/* Row 1: Horizontally Scrollable Edit Strip */}
+          <div className="w-full flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar overscroll-x-contain">
+            {photoFrameLayout && onSelectPhotoFrame && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playTick();
+                  setInkMode(false);
+                  setStickerMode(false);
+                  setCaptionMode(false);
+                  setSelectedStickerUid(null);
+                  setFrameMode((prev) => !prev);
+                }}
+                className={`shrink-0 min-h-[38px] px-3 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer ${
+                  frameMode || selectedPhotoFrameId !== 'classic'
+                    ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                    : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED]'
+                }`}
+              >
+                <Frame size={12} strokeWidth={1.5} className="text-[#FF4D00]" />
+                <span>FRAMES</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playTick();
+                setInkMode(false);
+                setFrameMode(false);
+                setCaptionMode(false);
+                setStickerMode((prev) => {
+                  if (prev) setSelectedStickerUid(null);
+                  return !prev;
+                });
+              }}
+              className={`shrink-0 min-h-[38px] px-3 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer ${
+                stickerMode
+                  ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                  : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED]'
+              }`}
+            >
+              <Sparkles size={12} strokeWidth={1.5} className={stickerMode ? 'text-[#FF4D00]' : 'text-[#7A7A82]'} />
+              <span>STICKERS</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playTick();
+                setFrameMode(false);
+                setStickerMode(false);
+                setCaptionMode(false);
+                setSelectedStickerUid(null);
+                setInkMode((prev) => !prev);
+              }}
+              className={`shrink-0 min-h-[38px] px-3 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer ${
+                inkMode
+                  ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                  : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED]'
+              }`}
+            >
+              <PenTool size={12} strokeWidth={1.5} className={inkMode ? 'text-[#FF4D00]' : 'text-[#7A7A82]'} />
+              <span>DRAW</span>
+            </button>
+
+            {captionLayout && onCaptionChange && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playTick();
+                  setFrameMode(false);
+                  setStickerMode(false);
+                  setInkMode(false);
+                  setSelectedStickerUid(null);
+                  setCaptionMode((prev) => !prev);
+                }}
+                className={`shrink-0 min-h-[38px] px-3 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer ${
+                  captionMode || caption.trim().length > 0
+                    ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                    : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED]'
+                }`}
+              >
+                <Type size={12} strokeWidth={1.5} className={captionMode || caption.trim().length > 0 ? 'text-[#FF4D00]' : 'text-[#7A7A82]'} />
+                <span>CAPTION</span>
+              </button>
+            )}
+
+            {onCycleDateStamp && (
+              <button
+                type="button"
+                onClick={onCycleDateStamp}
+                className={`shrink-0 min-h-[38px] px-3 flex items-center gap-1.5 rounded-[4px] border text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer ${
+                  dateStampMode !== 'off'
+                    ? 'border-[#FF4D00] bg-[#FF4D00]/15 text-[#F2F1ED]'
+                    : 'border-white/[0.12] bg-[#141416] text-[#F2F1ED]'
+                }`}
+              >
+                <Calendar size={12} strokeWidth={1.5} className={dateStampMode !== 'off' ? 'text-[#FF4D00]' : 'text-[#7A7A82]'} />
+                <span>{dateStampMode === 'today' ? 'TODAY' : dateStampMode === '98' ? "'98" : 'DATE'}</span>
+              </button>
+            )}
+          </div>
+
+          {/* Row 2: Primary Export Row (SAVE TO PHOTOS + SHARE/DOWNLOAD) */}
+          <div className="w-full flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleMobileSaveToPhotos}
+              className="flex-1 h-11 px-4 flex items-center justify-center gap-2 rounded-[4px] bg-[#FF4D00] text-[#0B0B0C] text-[11px] font-mono font-semibold tracking-[0.12em] uppercase cursor-pointer"
+            >
+              {saveStatus === 'saved' ? (
+                <>
+                  <Check size={14} strokeWidth={2} />
+                  <span>SAVED</span>
+                </>
+              ) : (
+                <>
+                  <Download size={14} strokeWidth={1.75} />
+                  <span>SAVE TO PHOTOS</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleMobileSecondaryExport}
+              className="h-11 px-4 flex items-center justify-center gap-1.5 rounded-[4px] bg-[#141416] border border-white/[0.14] text-[#F2F1ED] text-[10px] font-mono tracking-[0.12em] uppercase cursor-pointer"
+            >
+              {isIosDevice() ? (
+                <>
+                  <Download size={13} strokeWidth={1.5} />
+                  <span>DOWNLOAD</span>
+                </>
+              ) : (
+                <>
+                  {shareStatus !== 'idle' ? (
+                    <Check size={13} strokeWidth={1.5} className="text-[#FF4D00]" />
+                  ) : (
+                    <Share2 size={13} strokeWidth={1.5} />
+                  )}
+                  <span>{shareStatus === 'copied' ? 'COPIED' : shareStatus === 'saved' ? 'SAVED' : 'SHARE'}</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Desktop Toolbar (>= 768px) */}
+        <div
+          data-tour="print-tools"
+          onClick={() => onToolInteract?.()}
+          className="hidden md:flex items-center gap-2 flex-wrap justify-center"
         >
           {/* Edit Group: FRAMES, STICKERS, DRAW, DATE, CAPTION */}
           {photoFrameLayout && onSelectPhotoFrame && (
@@ -912,8 +1289,17 @@ export function PrintEjectModal({
             onClick={handleDownloadClick}
             className="h-9 px-4 flex items-center gap-1.5 rounded-[4px] bg-[#FF4D00] text-[#0B0B0C] text-[10px] font-mono font-semibold tracking-[0.14em] uppercase hover:bg-[#F2F1ED] transition-colors cursor-pointer"
           >
-            <Download size={12} strokeWidth={1.5} />
-            <span>SAVE</span>
+            {saveStatus === 'saved' ? (
+              <>
+                <Check size={12} strokeWidth={2} />
+                <span>SAVED</span>
+              </>
+            ) : (
+              <>
+                <Download size={12} strokeWidth={1.5} />
+                <span>{saveStatus === 'error' ? 'RETRY SAVE' : 'SAVE'}</span>
+              </>
+            )}
           </button>
 
           {onRetake && (
@@ -948,8 +1334,8 @@ export function PrintEjectModal({
           </button>
         </div>
 
-        {/* Minimal console printer slot + LED */}
-        <div className="flex items-center gap-2.5" aria-hidden="true">
+        {/* Minimal console printer slot + LED (desktop) */}
+        <div className="hidden md:flex items-center gap-2.5" aria-hidden="true">
           <span className="w-1.5 h-1.5 rounded-full bg-[#FF4D00] led-pulse" />
           <div className="w-72 max-w-[70vw] h-2.5 rounded-full bg-black border border-white/15 shadow-inner" />
           <span className="w-1.5 h-1.5 rounded-full bg-white/15" />

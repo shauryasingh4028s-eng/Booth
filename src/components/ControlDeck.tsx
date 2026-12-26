@@ -1,9 +1,20 @@
-import { useState } from 'react';
-import { Clock, Heart, RotateCcw, SlidersHorizontal } from 'lucide-react';
-import { FILTER_CATEGORIES } from '../filters/registry';
+import { useRef, useState } from 'react';
+import {
+  Clock,
+  Heart,
+  ImagePlus,
+  RefreshCw,
+  RotateCcw,
+  Shuffle,
+  SlidersHorizontal,
+  Sun,
+} from 'lucide-react';
+import { FILTER_CATEGORIES, FILTERS } from '../filters/registry';
 import type { FilterCategoryId, FilterDefinition, UserControls } from '../filters/types';
+import { BOOTH_FRAMES } from '../frames/registry';
 import type { BoothFrameId, FrameOptions } from '../frames/types';
 import { FrameOptionsBar } from './FrameOptionsBar';
+import type { SourceMode } from './TopBar';
 
 export type ControlTabId = FilterCategoryId | 'fav' | 'recent';
 
@@ -24,6 +35,20 @@ interface ControlDeckProps {
   isFavorite: (id: string) => boolean;
   onToggleFavorite: (id: string) => void;
   onClearRecent: () => void;
+  // Mobile thumb-zone dock props
+  sourceMode?: SourceMode;
+  onFrameChange?: (frame: BoothFrameId) => void;
+  onShuffle?: () => void;
+  onFilesSelected?: (files: FileList) => void;
+  onShutter?: () => void;
+  shutterDisabled?: boolean;
+  manualShotCount?: number;
+  onDiscardStrip?: () => void;
+  onFlipCamera?: () => void;
+  ringLight?: boolean;
+  onToggleRingLight?: () => void;
+  hasPhoto?: boolean;
+  onSave?: () => void;
 }
 
 export function ControlDeck({
@@ -43,8 +68,22 @@ export function ControlDeck({
   isFavorite,
   onToggleFavorite,
   onClearRecent,
+  sourceMode = 'camera',
+  onFrameChange,
+  onShuffle,
+  onFilesSelected,
+  onShutter,
+  shutterDisabled = false,
+  manualShotCount = 0,
+  onDiscardStrip,
+  onFlipCamera,
+  ringLight = false,
+  onToggleRingLight,
+  hasPhoto = false,
+  onSave,
 }: ControlDeckProps) {
   const [mobileTuneOpen, setMobileTuneOpen] = useState(false);
+  const mobileUploadRef = useRef<HTMLInputElement | null>(null);
 
   const showContextBar =
     frameId === 'story' || frameId === 'polaroid' || frameId === '4-cut';
@@ -60,9 +99,221 @@ export function ControlDeck({
 
   return (
     <section
-      className="shrink-0 w-full bg-[#141416] border-t border-white/[0.08] flex flex-col select-none z-20 machined-surface darkroom-grain"
+      className="shrink-0 w-full bg-[#0B0B0C]/95 md:bg-[#141416] border-t border-white/[0.08] flex flex-col select-none z-20 machined-surface darkroom-grain"
       aria-label="Filter and optics control deck"
     >
+      {/* Mobile-only 3-Row Native Camera Thumb-Zone Dock (< 768px) */}
+      <div className="md:hidden flex flex-col">
+        <input
+          ref={mobileUploadRef}
+          type="file"
+          accept="image/*"
+          multiple={frameId === '4-cut'}
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files && e.target.files.length > 0) {
+              onFilesSelected?.(e.target.files);
+            }
+            e.target.value = '';
+          }}
+        />
+
+        {/* Row 1: Single-line horizontal Layout Strip */}
+        {sourceMode !== 'duo' && onFrameChange && (
+          <div
+            data-tour="layout-duo"
+            className="px-3 py-1.5 border-b border-white/[0.06] flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar overscroll-x-contain"
+            role="group"
+            aria-label="Output frame"
+          >
+            {BOOTH_FRAMES.map((frame) => {
+              const active = frameId === frame.id;
+              return (
+                <button
+                  key={frame.id}
+                  type="button"
+                  onClick={() => onFrameChange(frame.id)}
+                  className={`shrink-0 px-3 py-1 text-[10px] font-mono font-medium tracking-[0.12em] uppercase rounded-[3px] border transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-[#F2F1ED] text-[#0B0B0C] border-[#F2F1ED]'
+                      : 'bg-[#141416] text-[#7A7A82] border-white/[0.08]'
+                  }`}
+                >
+                  {frame.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Row 2: Compact horizontal Filter Strip with Shuffle button */}
+        <div
+          data-tour="filters"
+          className="px-3 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar overscroll-x-contain"
+        >
+          {onShuffle && (
+            <button
+              type="button"
+              onClick={onShuffle}
+              aria-label="Shuffle random filter"
+              className="shrink-0 w-10 h-[54px] rounded-[4px] border border-white/[0.1] bg-[#141416] flex flex-col items-center justify-center gap-1 text-[#7A7A82] hover:text-[#F2F1ED] cursor-pointer"
+            >
+              <Shuffle size={14} strokeWidth={1.5} />
+              <span className="text-[8px] font-mono tracking-[0.08em] uppercase">RAND</span>
+            </button>
+          )}
+          {FILTERS.map((filter) => {
+            const isActive = filter.id === activeFilter.id;
+            const thumbUrl = thumbs[filter.id];
+            return (
+              <button
+                key={filter.id}
+                type="button"
+                onClick={() => onSelectFilter(filter)}
+                className="shrink-0 w-[72px] flex flex-col items-start gap-1 text-left cursor-pointer"
+              >
+                <div
+                  className={`relative w-[72px] h-[50px] rounded-[4px] overflow-hidden border transition-all ${
+                    isActive
+                      ? 'border-[#FF4D00] ring-[1.5px] ring-[#FF4D00]/75 -translate-y-[1px]'
+                      : 'border-white/[0.1]'
+                  }`}
+                  style={
+                    !thumbUrl
+                      ? {
+                          background: `linear-gradient(135deg, ${filter.swatch[0]} 0%, ${filter.swatch[1]} 100%)`,
+                        }
+                      : { backgroundColor: '#0B0B0C' }
+                  }
+                >
+                  {thumbUrl ? (
+                    <img
+                      src={thumbUrl}
+                      alt={filter.name}
+                      draggable={false}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-end p-1">
+                      <span className="text-[8px] font-mono text-white/80 bg-black/40 px-1 rounded-[2px]">
+                        {filter.code}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <span
+                  className={`w-full truncate text-[9px] font-mono tracking-[0.02em] ${
+                    isActive ? 'text-[#F2F1ED]' : 'text-[#7A7A82]'
+                  }`}
+                >
+                  {filter.name}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Row 3: Native Camera Shutter Dock (3 clean slots) */}
+        {sourceMode !== 'duo' && (
+          <div className="px-4 pt-1 pb-2.5 flex items-center justify-between gap-3">
+            {/* Left: UPLOAD */}
+            <button
+              type="button"
+              onClick={() => mobileUploadRef.current?.click()}
+              className="min-w-[60px] h-11 px-2.5 flex flex-col items-center justify-center gap-0.5 rounded-[4px] border border-white/[0.1] bg-[#141416] text-[#F2F1ED] cursor-pointer"
+            >
+              <ImagePlus size={16} strokeWidth={1.5} className="text-[#7A7A82]" />
+              <span className="text-[8px] font-mono tracking-[0.1em] uppercase text-[#7A7A82]">
+                UPLOAD
+              </span>
+            </button>
+
+            {/* Center: Prominent Signal Orange Shutter (+ RETAKE only during partial 4-STRIP) */}
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                data-tour="shutter"
+                disabled={sourceMode === 'camera' && shutterDisabled}
+                onClick={() => {
+                  if (sourceMode === 'upload') {
+                    if (hasPhoto) {
+                      onSave?.();
+                    } else {
+                      onShutter?.();
+                    }
+                  } else {
+                    onShutter?.();
+                  }
+                }}
+                aria-label={
+                  sourceMode === 'upload' && hasPhoto ? 'Develop print' : 'Capture photo'
+                }
+                className={`relative w-16 h-16 rounded-full border-2 border-[#F2F1ED] bg-[#141416] p-1 flex items-center justify-center cursor-pointer ${
+                  sourceMode === 'camera' && shutterDisabled
+                    ? 'opacity-50 cursor-not-allowed'
+                    : ''
+                }`}
+              >
+                <span className="hw-shutter-disc w-full h-full rounded-full bg-[#FF4D00] flex items-center justify-center">
+                  {sourceMode === 'upload' && hasPhoto ? (
+                    <span className="text-[10px] font-mono font-semibold tracking-[0.1em] text-[#0B0B0C] uppercase">
+                      PRINT
+                    </span>
+                  ) : manualShotCount > 0 && frameId === '4-cut' ? (
+                    <span className="text-[11px] font-mono font-semibold text-[#0B0B0C] tabular-nums">
+                      {manualShotCount}/4
+                    </span>
+                  ) : null}
+                </span>
+              </button>
+
+              {manualShotCount > 0 && onDiscardStrip && (
+                <button
+                  type="button"
+                  onClick={onDiscardStrip}
+                  disabled={shutterDisabled}
+                  className="h-10 px-2.5 flex items-center gap-1 rounded-[4px] border border-white/[0.14] bg-[#141416] text-[9px] font-mono tracking-[0.1em] uppercase text-[#F2F1ED] cursor-pointer"
+                >
+                  <RotateCcw size={11} strokeWidth={1.5} />
+                  <span>RETAKE</span>
+                </button>
+              )}
+            </div>
+
+            {/* Right: FLIP & LIGHT */}
+            <div className="flex items-center gap-1.5">
+              {onFlipCamera && (
+                <button
+                  type="button"
+                  onClick={onFlipCamera}
+                  disabled={shutterDisabled}
+                  aria-label="Flip camera"
+                  className="w-10 h-11 flex items-center justify-center rounded-[4px] border border-white/[0.1] bg-[#141416] text-[#F2F1ED] cursor-pointer"
+                >
+                  <RefreshCw size={15} strokeWidth={1.5} />
+                </button>
+              )}
+              {onToggleRingLight && (
+                <button
+                  type="button"
+                  onClick={onToggleRingLight}
+                  aria-label="Toggle ring light"
+                  className={`w-10 h-11 flex items-center justify-center rounded-[4px] border cursor-pointer ${
+                    ringLight
+                      ? 'border-[#F2F1ED] bg-[#FFF4E4] text-[#0B0B0C]'
+                      : 'border-white/[0.1] bg-[#141416] text-[#F2F1ED]'
+                  }`}
+                >
+                  <Sun size={15} strokeWidth={1.5} />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Control Deck (>= 768px) */}
+      <div className="hidden md:flex flex-col">
       {/* Contextual Frame Options bar on mobile (when relevant) */}
       {showContextBar && (
         <div className="md:hidden border-b border-white/[0.06] px-3 py-1.5 flex items-center overflow-x-auto no-scrollbar overscroll-x-contain bg-[#111113]">
@@ -377,6 +628,7 @@ export function ControlDeck({
             </label>
           ))}
         </div>
+      </div>
       </div>
     </section>
   );

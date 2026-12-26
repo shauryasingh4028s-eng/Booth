@@ -4,6 +4,7 @@ import { FRAMES_BY_ID } from '../frames/registry';
 import { compositePhotographicSoloFrame } from '../frames/photographicComposer';
 import { BoothWebGLRenderer } from './webglRenderer';
 import { applyCanvasPostProcess } from './canvasPostProcess';
+import { canvasToPngBlob, savePrintToGallery } from '../utils/savePrint';
 
 export interface RenderOptions {
   maxDimension: number;
@@ -80,17 +81,6 @@ export function isTouchMobileDevice(): boolean {
   return coarse && small;
 }
 
-function triggerDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
-}
-
 export async function compositeProcessedCanvases(
   processedCanvases: HTMLCanvasElement[],
   filterId: string,
@@ -139,9 +129,7 @@ export async function compositeProcessedCanvases(
     .slice(0, 14);
   const filename = `booth-${filterId}-${timestamp}.png`;
 
-  const blob = await new Promise<Blob | null>((resolve) =>
-    finalCanvas.toBlob((b) => resolve(b), 'image/png')
-  );
+  const blob = await canvasToPngBlob(finalCanvas);
   if (!blob) return null;
 
   return {
@@ -204,21 +192,5 @@ export async function renderExportArtifact(
  * or direct PNG download on desktop.
  */
 export async function downloadOrShareArtifact(artifact: ExportArtifact): Promise<void> {
-  const { blob, filename } = artifact;
-  if (isTouchMobileDevice() && typeof navigator !== 'undefined' && typeof File !== 'undefined') {
-    const pngFile = new File([blob], filename, { type: 'image/png' });
-    const canShareFiles =
-      typeof navigator.canShare === 'function' && navigator.canShare({ files: [pngFile] });
-    if (canShareFiles && typeof navigator.share === 'function') {
-      try {
-        await navigator.share({ files: [pngFile], title: 'BOOTH' });
-        return;
-      } catch (err) {
-        if ((err as DOMException)?.name === 'AbortError') {
-          return;
-        }
-      }
-    }
-  }
-  triggerDownload(blob, filename);
+  await savePrintToGallery(artifact.blob, artifact.filename);
 }

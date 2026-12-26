@@ -46,6 +46,7 @@ interface ViewfinderProps {
   retakeSlotIndex: number | null;
   showFlash: boolean;
   onShutter: () => void;
+  ringLight?: boolean;
   toastMessage: string | null;
   // 4-Cut & multi-story slots
   slotCount: number;
@@ -88,6 +89,7 @@ export function Viewfinder({
   retakeSlotIndex,
   showFlash,
   onShutter,
+  ringLight = false,
   toastMessage,
   slotCount,
   activeSlotIndex,
@@ -225,6 +227,11 @@ export function Viewfinder({
         className={`relative w-full h-full max-w-[1160px] flex items-center justify-center transition-colors ${
           isDragging ? 'bg-[#FF4D00]/[0.05]' : ''
         }`}
+        style={
+          ringLight
+            ? { boxShadow: 'inset 0 0 60px 24px rgba(255, 244, 228, 0.85)' }
+            : undefined
+        }
       >
         {/* Corner reticle marks */}
         <span className="pointer-events-none absolute top-0 left-0 w-[10px] h-[10px] border-t border-l border-[rgba(242,241,237,0.22)]" />
@@ -488,9 +495,9 @@ export function Viewfinder({
           </div>
         )}
 
-        {/* Bottom-Center: Camera Shutter Bar (44px+ mobile tap targets) */}
+        {/* Desktop Bottom-Center: Camera Shutter Bar (mobile uses thumb-zone dock) */}
         {sourceMode === 'camera' && cameraReady && (
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-3 z-20">
+          <div className="hidden md:flex absolute bottom-3 left-1/2 -translate-x-1/2 items-center gap-3 z-20">
             <button
               type="button"
               onClick={onCycleTimer}
